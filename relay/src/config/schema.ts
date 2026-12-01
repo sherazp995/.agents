@@ -315,6 +315,7 @@ export const relayConfigSchema = z
           codex_bin: z.string().trim().min(1).default(process.platform === 'darwin' ? '/opt/homebrew/bin/codex' : join(homedir(), '.local/bin/codex')),
           turn_wall_clock_ms: z.number().int().positive().default(60 * 60 * 1000),
           approval_timeout_ms: z.number().int().positive().default(24 * 60 * 60 * 1000),
+          max_resume_transcript_bytes: z.number().int().nonnegative().default(3 * 1024 * 1024),
         })
         .strict()
         .optional(),
