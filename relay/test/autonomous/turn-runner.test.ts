@@ -1,4 +1,7 @@
 import { randomUUID } from 'node:crypto'
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { Pool } from 'pg'
 import { closePool, createPool } from '../../src/db/pool.js'
@@ -133,6 +136,31 @@ describe('turn runner', () => {
     await runTurnOnPool(d, { ...fresh, task: { ...fresh.task, engineSessionId: 'sess-1', accountKey: 'claude' } })
 
     expect(plans.map((plan) => [plan.resume, plan.context.prompt])).toEqual([[undefined, 'thread + new'], ['sess-1', 'new']])
+  })
+
+  it('starts fresh with the thread when the transcript is over the limit, and resumes when under it, missing, or the limit is 0', async () => {
+    const ctx = await context()
+    const projects = await mkdtemp(join(tmpdir(), 'relay-rotate-'))
+    await mkdir(join(projects, '-p'))
+    await writeFile(join(projects, '-p', 'big.jsonl'), 'x'.repeat(101))
+    await writeFile(join(projects, '-p', 'small.jsonl'), 'x'.repeat(100))
+    const base = { ...ctx, prompt: 'new', freshPrompt: async () => 'thread + new' }
+    const turn = (engineSessionId: string) => ({ ...base, task: { ...ctx.task, chatCwd: '/p', engineSessionId, accountKey: 'claude' } })
+    const projectsDir = async () => projects
+    const limited = deps([() => REPLY, () => REPLY, () => REPLY], { maxResumeTranscriptBytes: 100, projectsDir })
+    const off = deps([() => REPLY], { maxResumeTranscriptBytes: 0, projectsDir })
+
+    await runTurnOnPool(limited.d, turn('big'))
+    await runTurnOnPool(limited.d, turn('small'))
+    await runTurnOnPool(limited.d, turn('missing'))
+    await runTurnOnPool(off.d, turn('big'))
+
+    expect([...limited.plans, ...off.plans].map((plan) => [plan.resume, plan.context.prompt])).toEqual([
+      [undefined, expect.stringMatching(/^This is a fresh session continuing this thread[^]*\n\nthread \+ new$/)],
+      ['small', 'new'],
+      ['missing', 'new'],
+      ['big', 'new'],
+    ])
   })
 
   it('resumes a taken-over chat on any Claude login sharing its projects folder, and points codex at its transcript', async () => {

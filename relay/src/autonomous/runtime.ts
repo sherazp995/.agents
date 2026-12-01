@@ -171,6 +171,7 @@ export async function startAutonomousRuntime(options: AutonomousRuntimeOptions):
     // Proven by `relay doctor` on this account and this codex version; anything else is not used.
     isCodexEligible: async (account: Account) => isProvenEligible(await readCodexEligibility(relayHome), account.key, await installedCodexVersion),
     turnTimeoutMs: config.turn_wall_clock_ms,
+    maxResumeTranscriptBytes: config.max_resume_transcript_bytes,
     issueToken: (context) => bridge.issueToken(context),
     revokeToken: (token) => bridge.revokeToken(token),
     spawnPlan,
