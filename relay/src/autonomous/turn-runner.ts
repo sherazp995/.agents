@@ -12,7 +12,7 @@
  * (src/failover/chats.ts).
  */
 
-import { realpath } from 'node:fs/promises'
+import { realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { Pool } from 'pg'
@@ -20,6 +20,7 @@ import type { InvocationContext } from '../engine/hook-bridge.js'
 import type { ChatSync, RestoreResult } from '../failover/chats.js'
 import { createRun, finishRun, startRun } from '../runs/store.js'
 import { chooseAccount, COOLDOWN_MS, orderForSubject, type Account, type AccountClient, type CooldownStore } from './accounts.js'
+import { chatTranscriptPath } from './prompt.js'
 import type { TurnRequestContext, TurnResult } from './scheduler.js'
 import { runWorkerTurn, type HandedReply, type TurnOutcome, type TurnRequest } from './worker.js'
 
@@ -98,6 +99,7 @@ export type TurnRunnerDeps = {
   cooldowns: CooldownStore
   isCodexEligible: (account: Account) => Promise<boolean>
   turnTimeoutMs: number
+  maxResumeTranscriptBytes?: number
   issueToken: (context: InvocationContext) => string
   revokeToken: (token: string) => void
   spawnPlan: (params: SpawnPlanParams) => Promise<SpawnPlan | SpawnRefusal>
@@ -211,9 +213,11 @@ async function invokeOnce(deps: TurnRunnerDeps, context: TurnRequestContext, sub
     await startRun(deps.pool, run.id)
     const restored = await restoreChat(deps, context, subject, account)
     // A newer chat is stored but could not be put in place: resuming this laptop's older copy would drop the other laptop's turns.
-    const resume = restored === 'failed' ? undefined : await resumeFor(deps, subject, account, restored === 'current')
+    const resumable = restored === 'failed' ? undefined : await resumeFor(deps, subject, account, restored === 'current')
+    const rotated = resumable !== undefined && context.freshPrompt !== undefined && (await transcriptTooLarge(deps, context, subject, account, resumable))
+    const resume = rotated ? undefined : resumable
     // A turn that cannot resume its own session needs the thread so far: a fresh session, or the taken-over chat after another session's turns.
-    const fresh = resume !== subject.engineSessionId && context.freshPrompt ? { ...context, prompt: await context.freshPrompt() } : context
+    const fresh = resume !== subject.engineSessionId && context.freshPrompt ? { ...context, prompt: `${rotated ? `${ROTATED_NOTE}\n\n` : ''}${await context.freshPrompt()}` } : context
     const planned = await deps.spawnPlan({ context: fresh, subject, account, hookToken: token, resume })
     if ('kind' in planned) {
       // Nothing ran; the messages stay pending and the scheduler retries (README, "Envs for Relay's sessions").
@@ -252,6 +256,17 @@ async function invokeOnce(deps: TurnRunnerDeps, context: TurnRequestContext, sub
   const runOutcome = outcome.kind === 'reply' ? 'succeed' : outcome.kind === 'stopped' || outcome.kind === 'not_started' ? 'cancel' : 'fail'
   await finishRun(deps.pool, run.id, runOutcome).catch(() => undefined)
   return { outcome, runId: run.id }
+}
+
+const ROTATED_NOTE = "This is a fresh session continuing this thread: the earlier chat grew too large to resume. Read your memory and the thread below for context; search an earlier transcript with grep if you need a detail, never read it whole."
+
+async function transcriptTooLarge(deps: Pick<TurnRunnerDeps, 'maxResumeTranscriptBytes' | 'projectsDir'>, context: TurnRequestContext, subject: TurnSubject, account: Account, sessionId: string): Promise<boolean> {
+  const limit = deps.maxResumeTranscriptBytes ?? 0
+  if (limit <= 0) return false
+  const projectsDir = await (deps.projectsDir ?? claudeProjects)(account)
+  if (projectsDir === null) return false
+  const size = await stat(chatTranscriptPath(sessionId, turnCwd(context, subject), projectsDir)).then((info) => info.size, () => 0)
+  return size > limit
 }
 
 /** Only a task's own Claude chat is shared: a member's session and a Codex chat stay on their laptop. */

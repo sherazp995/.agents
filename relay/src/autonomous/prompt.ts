@@ -66,8 +66,8 @@ export function buildTurnPrompt(
 }
 
 /** Where Claude Code keeps a chat: one folder per working directory, every non-alphanumeric character turned into "-". */
-export function chatTranscriptPath(sessionId: string, cwd: string): string {
-  return join(defaultSessionsRoot(), cwd.replace(/[^A-Za-z0-9]/g, '-'), `${sessionId}.jsonl`)
+export function chatTranscriptPath(sessionId: string, cwd: string, root: string = defaultSessionsRoot()): string {
+  return join(root, cwd.replace(/[^A-Za-z0-9]/g, '-'), `${sessionId}.jsonl`)
 }
 
 /** The thread's new messages, each with its say and react commands, and the downloaded attachments; empty when there are neither. */
