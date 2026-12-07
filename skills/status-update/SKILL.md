@@ -28,16 +28,16 @@ Sections go in this order, and an empty section is left out:
 - [<pr title> #<number>](<pr link>)
 
 **Finalized and merged PRs:**
-- [<pr title>](<pr link>)
+- [<pr title> #<number>](<pr link>)
   - <past tense line>
   - <another past tense line>
 
 **Opened PRs:**
-- [<pr title>](<pr link>) (draft)
+- [<pr title> #<number>](<pr link>) (draft)
   - <past tense line>
 
 **Updated PRs:**
-- [<pr title>](<pr link>)
+- [<pr title> #<number>](<pr link>)
   - <past tense line>
 
 **WIP branches:**
@@ -51,9 +51,11 @@ Sections go in this order, and an empty section is left out:
 
 Sections:
 
+- Every PR link, in every section, reads `<pr title> #<number>`: drop a leading ticket tag such
+  as `[COHABIT-1175]` or `[CI-332]` from the title and put the PR number at the end of the link
+  text, e.g. `[Broker sees the enter details manually message when quote OCR returns nothing #3988](https://github.com/cohabitplatforms/cohabit-web/pull/3988)`.
 - `Reviewed PRs:` lists other people's PRs the user reviewed in this period, on GitHub or in
-  a local Claude or Codex review session. One bullet per PR: the title and `#<number>`, both
-  inside the link text. No sub-bullets, no approved/commented split. Each PR appears once.
+  a local Claude or Codex review session. One bullet per PR. No sub-bullets, no approved/commented split. Each PR appears once.
 - The user's own PRs never go in `Reviewed PRs:`, even when the user ran local reviews on them
   or a teammate approved them.
 - `Finalized and merged PRs:` for PRs merged in this period. This replaces Opened or Updated,
@@ -81,18 +83,18 @@ If a PR had only housekeeping in the period, describe what the PR does overall.
 - [Strata dashboard shows the company logo #3815](https://github.com/cohabitplatforms/cohabit-web/pull/3815)
 
 **Finalized and merged PRs:**
-- [Fix production errors on the broker new business JSON URL and /users/edit](https://github.com/cohabitplatforms/cohabit-web/pull/3790)
+- [Fix production errors on the broker new business JSON URL and /users/edit #3790](https://github.com/cohabitplatforms/cohabit-web/pull/3790)
   - Error pages now show as normal web pages instead of crashing.
   - The resend confirmation page now loads.
 
 **Opened PRs:**
-- [Expert invitation form blocks mismatched passwords before submitting](https://github.com/cohabitplatforms/cohabit-web/pull/3811)
+- [Expert invitation form blocks mismatched passwords before submitting #3811](https://github.com/cohabitplatforms/cohabit-web/pull/3811)
   - The expert invitation form now checks that both passwords match while you type.
   - The browser now blocks the submit and shows "Passwords don't match" when they differ.
   - Before this, the form was sent and the server rejected it.
 
 **Updated PRs:**
-- [Broker cannot create a second open new business opportunity for the same building](https://github.com/cohabitplatforms/cohabit-web/pull/3805) (draft)
+- [Broker cannot create a second open new business opportunity for the same building #3805](https://github.com/cohabitplatforms/cohabit-web/pull/3805) (draft)
   - Each New Business row now shows the building address under the plan number, so rows with the same plan number can be told apart.
   - The Filters panel now closes when a modal opens, so it no longer covers the modal and blocks its clicks.
   - Renamed the submit button in the new opportunity modal from "Add building" to "Add opportunity".

@@ -1,6 +1,6 @@
 ---
 name: posting-pr-reviews
-description: Post review findings on a GitHub PR as inline comments, one per finding on its line, in one API call under one approval card. Use whenever review findings go to a PR ("post the review", "post as a review on the PR", "add the findings as comments", "request changes on the PR"), after cohabit_pr_review, general-review, a Relay team review or any other review. Never post findings as one summary comment or a review body list.
+description: Post review findings on a GitHub PR as inline comments, one per finding on its line, in one API call under one approval card. Use whenever review findings go to a PR ("post the review", "post as a review on the PR", "add the findings as comments", "request changes on the PR"), after cohabit_pr_review, general-review, a Relay team review or any other review. Also use whenever the user asks to reply to PR comments ("reply", "reply to the comments", "answer the review"): every inline reply goes in one GraphQL call under one approval card. Never post findings as one summary comment or a review body list.
 ---
 
 # Posting PR reviews
@@ -64,4 +64,14 @@ gh api -X POST repos/<o>/<r>/pulls/<n>/reviews --input /tmp/<run>/review.json
 
 ## Replies to someone else's review comments
 
-Different job: reply under each inline thread, never with a review body. See the memories `pr-replies-inline-only-no-review-body` and `gh-graphql-replies-land-pending`.
+Different job: reply under each inline thread, never with a review body.
+
+- **One GraphQL call for every reply.** All replies go in one `gh api graphql` mutation document, one aliased `addPullRequestReviewThreadReply` per thread (`r1: addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: "PRRT_...", body: "..."}) { comment { url } }`), so the user approves one card.
+- **Never REST replies.** No `gh api .../pulls/<n>/comments/<id>/replies`, one per comment: each is its own approval card. (2026-11-24, PR #3925: three replies took three cards and the user had asked for this rule before.)
+- **Ids from REST, never a GraphQL read.** Any `gh api graphql` call, even a read, raises a Relay approval card. Read the comments with REST `gh api repos/<o>/<r>/pulls/<n>/comments` and take each root comment's `node_id`. In the mutation, reply with `addPullRequestReviewComment(input: {pullRequestId: "<PR node_id>", inReplyTo: "<comment node_id>", body: "..."})` per thread and end the same document with `submitPullRequestReview(input: {pullRequestId: "<PR node_id>", event: COMMENT})` (no body; those replies sit in a pending review until submitted, so first check REST reviews has no PENDING one), or put the `reviewThreads` lookup inside the same single approved document. (2026-11-25 PR #3943 and 2026-11-26 PR #3951: a separate GraphQL read cost an extra card.)
+- **No submit step.** `addPullRequestReviewThreadReply` posts at once; add `submitPullRequestReview` only if a pending review exists, and never give it a `body`.
+- **Description edits too.** If the same round updates the PR description, even by a line, load `pr-details` before drafting it. (2026-11-27, PR #3986.)
+- **Check after.** Read `gh api repos/<o>/<r>/pulls/<n>/comments` and confirm each reply is there.
+- **Answer the review summary too.** Findings in a review body (`gh api .../pulls/<n>/reviews`, `.body`) have no inline thread. "Reply to the comments" covers them as well: draft one PR comment (`gh pr comment <n> --body-file`) answering each, and put it up together with the inline replies. (2026-11-26, PR #3951: I replied inline only and Hassan asked "didn't we need to reply for those as well?")
+
+See the memories `pr-replies-inline-only-no-review-body` and `gh-graphql-replies-land-pending`.

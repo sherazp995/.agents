@@ -256,7 +256,7 @@ Full integration runs happen once per phase in a dedicated task, not in every in
 ### 43. Run git from inside the repo, never with `git -C <path>`
 `cd` into the repo once, then run git there. (The `git-guard` hook enforces this in Claude Code and Codex: it denies `git -C` with the same command rewritten as `cd <dir> && git ...`, so the agent reruns it without asking the user.)
 
-Never put a multi-line script with quotes (Python or Ruby with triple quotes) in a Bash heredoc: the Bash safety hook refuses it as unparseable. Use the Edit tool for text replacements, or write the script to `/tmp` with Write and run the file.
+Never put a multi-line script with quotes (Python or Ruby with triple quotes) in a Bash heredoc: the Bash safety hook refuses it as unparseable. The same goes for plain text with an apostrophe or quote appended through a heredoc (`cat >> file`). Use the Edit tool for text replacements and appends, or write the script to `/tmp` with Write and run the file.
 
 The Claude Code Bash tool runs zsh, which never word-splits a variable: `$FILES` holding a file list, or `$R` holding `mise exec --`, reaches the command as one word. Pass lists as a zsh array (`"${F[@]}"`), write the prefix out, or run the line with `bash -c '...'`.
 
@@ -271,6 +271,8 @@ Review feedback from a person, Copilot or another agent is a claim to verify aga
 
 ### 54. Keep exactly one unpushed commit per branch
 Before committing, count unpushed commits with `git rev-list --count HEAD --not --remotes`. If one exists and it holds this same work (git-guard's deny names its subject), fold the new work into it with `git commit --amend --no-edit` (or `--amend -m` to update the one-line message) without asking; if it holds unrelated work, do not amend: leave the change uncommitted and report that the branch already holds it; if several exist, do not commit or squash: leave the change uncommitted and tell the user the branch needs squashing first. Never rewrite a commit that is already on a remote. (The `git-guard` hook enforces this for commits and amends in Claude Code and Codex; resets, rebases and force-pushes are on you.)
+
+**Relay team requests.** `relay team merge` can leave several unpushed commits, which blocks every repair commit: before assigning a repair round, check the count and ask the user for the squash. Right after `relay team start`, fast-forward the new request branch to the fetched base before the first assignment. Before `relay team finish`, rename the request branch to the repo's own branch format.
 
 **Per-feature mode.** A repo whose root `.git-guard.json` says `{"commits": "per-feature"}` keeps one unpushed commit per feature instead of one per branch: four features, four commits. Start every subject with its feature tag, `git commit -m "[login] Add OTP form"`. A new tag gets a new commit; work on a feature that already has an unpushed commit goes into that commit, with `git commit --amend --no-edit` when it is HEAD, else `git commit --fixup=<sha>` then `git rebase --autosquash --autostash <sha>~1` (git-guard's deny gives the exact commands). If a merge or a pushed commit is anywhere from it to HEAD (it included), do not rebase: leave the change uncommitted and tell the user. Use one tag per feature the user named; never invent a new tag to get an extra commit. An amend keeps its commit's tag, and pushed commits are never rewritten.
 
