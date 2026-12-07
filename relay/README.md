@@ -768,7 +768,8 @@ handed to the chat with `codex queue`, and it answers with `relay live say`.
 Before the link, after the chat closes, or when `codex queue` refuses a
 message, Relay's own loop answers it at once, with a fresh session that reads
 the thread (a Codex chat is never resumed by Relay's Claude turns). When a
-Codex chat hits a usage limit or an expired login, the thread says so at once;
+Codex chat hits a usage limit, an expired login or a model its ChatGPT plan
+lacks, the thread says so at once;
 quit it and it resumes with `codex resume <id>` on the next free login. The
 launcher keeps a record of each open Codex chat under `run/codex-chats/` in the
 Relay home, removed when the chat exits.

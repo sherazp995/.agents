@@ -2,7 +2,7 @@
  * The Codex half of `relay codex` (src/cli/launch.ts): finding the chat a
  * launch started, linking its Slack thread to it, keeping the record the
  * daemon reads to queue replies into it (src/live/open-codex.ts), and reading
- * a usage limit or expired login from its saved chat.
+ * a blocked login (usage limit, expired login, unsupported model) from its saved chat.
  *
  * Codex saves a chat (its "rollout") only after the first message, and every
  * login's sessions folder links to one shared folder, so the launch puts a
@@ -16,7 +16,13 @@ import { findChatsByMarker, findRolloutById } from '../live/codex-rollouts.js'
 import { TakenOverSessionError } from '../sessions/store.js'
 
 /** Exits that mean "this login cannot serve now; carry on on the next one". */
-const SWITCH_REASONS: readonly BlockedReason[] = ['usage_limit', 'auth']
+const SWITCH_REASONS: readonly BlockedReason[] = ['usage_limit', 'auth', 'model_unsupported']
+
+/** A blocked login's reason, as "hit its ..." says it. */
+export function limitName(reason: BlockedReason): string {
+  if (reason === 'model_unsupported') return "plan's model limit"
+  return reason === 'auth' ? 'login expiry' : 'usage limit'
+}
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -220,6 +226,6 @@ export class CodexChatWatch {
     const reason = await this.blockedThisRun()
     if (reason === null) return
     this.limitNoted = true
-    await this.deps.noteInThread(thread, `${account} hit its ${reason === 'auth' ? 'login expiry' : 'usage limit'}. Quit the terminal chat (/exit) and Relay resumes it on the next free Codex login.`)
+    await this.deps.noteInThread(thread, `${account} hit its ${limitName(reason)}. Quit the terminal chat (/exit) and Relay resumes it on the next free Codex login.`)
   }
 }

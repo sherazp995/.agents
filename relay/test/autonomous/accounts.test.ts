@@ -3,6 +3,7 @@ import {
   buildAccountPool,
   chooseAccount,
   classifyBlocked,
+  COOLDOWN_MS,
   orderForPreference,
   parseAgentPreference,
   type Account,
@@ -77,6 +78,12 @@ describe('account pool', () => {
     expect(classifyBlocked({ exitCode: 1, stderr: 'expected the user can authenticate to pass' })).toBeNull()
     expect(classifyBlocked({ exitCode: null, stderr: '', spawnErrorCode: 'ENOENT' })).toBe('missing_cli')
     expect(classifyBlocked({ exitCode: 1, stderr: 'TypeError in test' })).toBeNull()
+    expect(classifyBlocked({ exitCode: 1, stderr: "The 'gpt-6-astra' model is not supported when using Codex with a ChatGPT account." })).toBe('model_unsupported')
+    expect(classifyBlocked({ exitCode: 1, stderr: 'this model is not supported by the parser' })).toBeNull()
+  })
+
+  it('tries a blocked login again within an hour, whatever blocked it', () => {
+    expect(Math.max(...Object.values(COOLDOWN_MS))).toBe(60 * 60 * 1000)
   })
 
   it('skips cooling and ineligible codex accounts, and reports the earliest wakeup when none is free', async () => {

@@ -3,7 +3,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { Account, CooldownStore } from '../../src/autonomous/accounts.js'
-import { codexChatFromArgs, codexResumeArgs, codexRolloutBlockedReason } from '../../src/cli/launch-codex.js'
+import { codexChatFromArgs, codexResumeArgs, codexRolloutBlockedReason, limitName } from '../../src/cli/launch-codex.js'
 import { chatBrief, claudeProjectSlug, claudeSession, launchArgs, launchEnv, opensChat, readIfPresent, resumeArgs, runInTerminal, runLaunch, transcriptBlockedReason, type LaunchDeps, type PreparedLaunch } from '../../src/cli/launch.js'
 
 const ID = '11111111-2222-3333-4444-555555555555'
@@ -388,6 +388,8 @@ describe('relay claude / relay codex', () => {
       expect(codexRolloutBlockedReason([LIMIT, DONE].join('\n'))).toBeNull()
       expect(codexRolloutBlockedReason([DONE, LIMIT, line({ type: 'event_msg', payload: { type: 'token_count' } })].join('\n'))).toBe('usage_limit')
       expect(codexRolloutBlockedReason(line({ type: 'event_msg', payload: { type: 'task_complete', error: { message: 'Login expired · Please run /login' } } }))).toBe('auth')
+      expect(codexRolloutBlockedReason(line({ type: 'event_msg', payload: { type: 'task_complete', error: { message: "The 'gpt-6-astra' model is not supported when using Codex with a ChatGPT account." } } }))).toBe('model_unsupported')
+      expect(`codex1 hit its ${limitName('model_unsupported')}.`).toBe("codex1 hit its plan's model limit.")
       expect(codexChatFromArgs(['resume', CHAT])).toBe(CHAT)
       expect(codexChatFromArgs(['-m', 'o3', 'resume', CHAT])).toBe(CHAT)
       for (const args of [['resume'], ['resume', '--last'], ['fork', CHAT], []]) expect(codexChatFromArgs(args)).toBeNull()

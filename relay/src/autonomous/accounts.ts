@@ -5,8 +5,9 @@
  * change. Its format belongs to `agents-hub account`; relay reads only
  * `client`, `alias` and `dir`.
  *
- * An account that hits a usage or rate limit, fails auth, or whose CLI is
- * missing cools down; the next account is used and the thread is told.
+ * An account that hits a usage or rate limit, fails auth, whose plan lacks
+ * the Codex model, or whose CLI is missing cools down; the next account is
+ * used and the thread is told.
  */
 
 import { readFile } from 'node:fs/promises'
@@ -113,13 +114,15 @@ export function parseAgentPreference(text: string): AccountClient | null {
   return isClient(client) ? client : null
 }
 
-export type BlockedReason = 'usage_limit' | 'rate_limit' | 'auth' | 'missing_cli'
+export type BlockedReason = 'usage_limit' | 'rate_limit' | 'auth' | 'model_unsupported' | 'missing_cli'
 
 /** The one place stderr is matched. Each pattern names why an account cannot serve right now. */
 const BLOCKED_PATTERNS: readonly { reason: BlockedReason; pattern: RegExp }[] = [
   { reason: 'usage_limit', pattern: /usage limit|spend limit|hit your (?!rate )(?:\w+ ){0,2}limit|limit reached|quota|credit balance is too low|out of credits/i },
   { reason: 'rate_limit', pattern: /rate limit|too many requests|\b429\b|overloaded/i },
   { reason: 'auth', pattern: /not logged in|please log in|login required|unauthorized|\b401\b|invalid api key|authentication|failed to authenticate|oauth (?:session|token) (?:has )?expired|login expired|please run \/login/i },
+  // A Codex login whose ChatGPT plan lacks the configured model.
+  { reason: 'model_unsupported', pattern: /model is not supported when using codex/i },
 ]
 
 /** Why this exit means "try the next account", or null when it was an ordinary failure of the task itself. */
@@ -134,12 +137,13 @@ export function blockedReasonIn(text: string): BlockedReason | null {
   return BLOCKED_PATTERNS.find(({ pattern }) => pattern.test(text))?.reason ?? null
 }
 
-/** How long each kind of block cools an account down. */
+/** How long each kind of block cools an account down: an hour at most, so a login that is fixed is soon tried again. */
 export const COOLDOWN_MS: Record<BlockedReason, number> = {
   usage_limit: 60 * 60 * 1000,
   rate_limit: 5 * 60 * 1000,
-  auth: 6 * 60 * 60 * 1000,
-  missing_cli: 6 * 60 * 60 * 1000,
+  auth: 60 * 60 * 1000,
+  model_unsupported: 60 * 60 * 1000,
+  missing_cli: 60 * 60 * 1000,
 }
 
 export interface CooldownStore {

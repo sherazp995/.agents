@@ -8,8 +8,8 @@
  * A Claude chat is attached to its thread (replies are pushed into it, as for
  * `relay notify`). A Codex chat is linked once Codex saves it (after its first
  * message; src/cli/launch-codex.ts), and replies are queued into it while it
- * is open. When either exits on a usage limit or an expired login it resumes
- * on the next free login.
+ * is open. When either exits on a usage limit or an expired login (Codex: or a
+ * model its plan lacks) it resumes on the next free login.
  *
  * Nothing is held open while the chat runs: the database pool and Redis are
  * closed before the chat starts, so a long chat takes none of the pooler's
@@ -23,7 +23,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { Pool } from 'pg'
 import { codexHomeOf } from '../live/open-codex.js'
-import { CodexChatWatch, codexChatFromArgs, codexMarkerLine, codexResumeArgs, type CodexLaunchDeps } from './launch-codex.js'
+import { CodexChatWatch, codexChatFromArgs, codexMarkerLine, codexResumeArgs, limitName, type CodexLaunchDeps } from './launch-codex.js'
 import { blockedReasonIn, chooseAccount, COOLDOWN_MS, type Account, type AccountClient, type BlockedReason, type CooldownStore } from '../autonomous/accounts.js'
 import { knownHomes } from '../failover/paths.js'
 import { buildReplyCommand } from '../live/control.js'
@@ -244,11 +244,7 @@ async function codexSessionsDir(account: Account): Promise<string | null> {
   return realpath(join(codexHomeOf(account.configDir), 'sessions')).catch(() => null)
 }
 
-function limitName(reason: BlockedReason): string {
-  return reason === 'auth' ? 'login expiry' : 'usage limit'
-}
-
-/** Runs the chat, moving it to the next free login after a usage limit or an expired login. Returns the exit code. */
+/** Runs the chat, moving it to the next free login after its login is blocked. Returns the exit code. */
 export async function runLaunch(deps: LaunchDeps): Promise<number> {
   const pool = (await deps.accounts()).filter((account) => account.client === deps.client)
   const chat = opensChat(deps.client, deps.userArgs)

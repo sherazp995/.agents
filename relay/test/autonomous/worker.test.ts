@@ -382,6 +382,13 @@ describe('runWorkerTurn', () => {
     expect(await runWorkerTurn(turn({ bin: claude, account: CLAUDE }))).toMatchObject({ kind: 'account_blocked', reason: 'usage_limit' })
   })
 
+  it('reads a codex turn refused for its model as a blocked account', async () => {
+    // The real text of a login whose plan lacks the model (2026-12-07 rollouts).
+    const failed = JSON.stringify({ type: 'turn.failed', error: { message: "The 'gpt-6-astra' model is not supported when using Codex with a ChatGPT account." } })
+    const bin = script(tempDir(), 'codex', `echo '{"type":"thread.started","thread_id":"t1"}'; cat <<'JSON'\n${failed}\nJSON\nexit 1`)
+    expect(await runWorkerTurn(turn({ bin, account: CODEX }))).toMatchObject({ kind: 'account_blocked', reason: 'model_unsupported' })
+  })
+
   it("reads claude's real spend-limit and logged-out results as blocked accounts", async () => {
     const errorResult = (text: string) => `echo '${JSON.stringify({ type: 'result', subtype: 'success', session_id: 's1', is_error: true, result: text })}'; exit 1`
     const spent = script(tempDir(), 'claude', errorResult('You have hit your monthly spend limit · raise it at https://claude.ai/settings/usage · your weekly limit resets 3am'))
