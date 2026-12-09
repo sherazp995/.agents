@@ -2,8 +2,8 @@
 
 The first login (~/.claude, ~/.codex) is the client's only registry profile and links its
 rules into ~/.agents. An extra account is a folder of its own login files (.claude.json,
-auth.json, ...) whose shared entries are relative links to the first login's entries, so
-they reach ~/.agents in two hops. Extra accounts are machine-local, listed in
+auth.json, ...) whose shared entries are relative links to where the first login's entries end (~/.agents when
+the first login links there), so renaming the first login's folder does not break them. Extra accounts are machine-local, listed in
 ~/.agents/accounts.toml.
 """
 import json
@@ -50,8 +50,13 @@ def write_link(path, target):
 
 def plan(primary, folder, client):
     """[(path, target, state)] for each shared entry of one account."""
-    return [(folder / entry, primary / entry, link_state(folder / entry, primary / entry))
-            for entry in client['account_links']]
+    out = []
+    for entry in client['account_links']:
+        target = primary / entry
+        if target.is_symlink():  # link straight to where the first login's link ends, not through it
+            target = Path(os.path.normpath(target.parent / os.readlink(target)))
+        out.append((folder / entry, target, link_state(folder / entry, target)))
+    return out
 
 
 def stale_links(primary, folder, client):
