@@ -9,7 +9,7 @@ Produce two MP4s, one showing step by step how a bug was triggered on the base v
 
 ## Who does what: the session coordinates, one runner records
 
-The chat session states the claim to prove (bug and fix, or feature) and the versions to compare. One runner subagent (`general-purpose`) does steps 1 to 5: servers, flow discovery with the Playwright MCP, scenario, recording, contact sheet and full-size frame check, and server cleanup. Give it this skill's path and the claim. It returns only: verdict, exit code, absolute paths of `<id>-before.mp4` and `<id>-after.mp4` and both contact sheets (plus `<id>.mp4` only with `--full`), the trigger steps, console errors, whether every server it started was stopped, and anything it could not do. It also returns one full-size frame taken from each clip. The session looks at both contact sheets and those frames before reporting. When run with `branch-visual-qa`, the session starts the two runners as two agent calls, one after the other, so they share the single browser slot.
+The chat session states the claim to prove (bug and fix, or feature) and the versions to compare. One runner subagent (`general-purpose`) does steps 1 to 6: servers, flow discovery with the Playwright MCP, scenario, recording, contact sheet and full-size frame check, the review in step 6, and server cleanup. Give it this skill's path and the claim. It returns only: verdict, exit code, absolute paths of `<id>-before.mp4` and `<id>-after.mp4` and both contact sheets (plus `<id>.mp4` only with `--full`), each clip's length in seconds, what the step 6 review checked, the trigger steps, console errors, whether every server it started was stopped, and anything it could not do. It also returns one full-size frame taken from each clip. The session looks at both contact sheets and those frames, and does step 6 on every file it is about to post, before reporting. When run with `branch-visual-qa`, the session starts the two runners as two agent calls, one after the other, so they share the single browser slot.
 
 ## 1. Run both versions
 
@@ -39,7 +39,7 @@ Create the run folder `<repo root>/tmp/video-qa/<YYYYMMDD-HHMMSS>/` (add a numer
 | `pace` | Omit for human pacing; `"fast"` for quick debugging runs |
 | `captions` | Omit for a video without captions (the default); `true` for step captions (the `--captions` flag overrides it) |
 | `full` | `true` also makes the combined film, banner clips and side-by-side (the `--full` flag sets it too) |
-| `trimWaits` | Omit to cut page loads and check waits from the video; `false` keeps real time, for a slowness bug |
+| `trimWaits` | Omit (the default) to cut loading, blank and dead time; `false` keeps real time, only when the video is about timing or about what shows while loading |
 | `steps` | Ordered actions and checks, each with a `caption` |
 
 A `selector` is any Playwright locator string: CSS (`#email`, `[data-testid=save]`), `text=Subscribe`, or `role=button[name="Subscribe"]`. The first match is used.
@@ -47,6 +47,8 @@ A `selector` is any Playwright locator string: CSS (`#email`, `[data-testid=save
 Actions: `goto` (`url`, relative to `baseUrl`), `click` (optional `button`: `right` opens a context menu), `fill` (clears the field, then types `value`), `type` (types `value` after what is there), `select`, `check`, `hover`, `scroll` (each with `selector`, and `value` where it applies), `press` (`key`), `wait` (`ms`), `wait_for` (`selector`). Both `fill` and `type` type one character at a time at human pace. Actions take `timeoutMs` (default 10 s, 30 s for `goto`); an action that cannot run stops that version and the rest of its steps are skipped.
 
 Checks, which end with PASS or FAIL in the caption: `expect_visible`, `expect_hidden` (`selector`), `expect_text` (`text`, optional `selector`), `expect_url` (`contains`), `expect_count` (`selector`, `count`). Each takes `timeoutMs`, plus optional `pass` and `fail` captions written in plain words ("error message shown", "nothing happened, no error shown").
+
+Right after each `goto` or click that loads something, add `expect_visible` or `expect_text` on the loaded content: the recorder then knows when loading ended and cuts it. `expect_url` alone does not, because the address changes before the page is drawn. Add no `wait` steps for padding or loading; the recorder already holds on each result.
 
 Write captions as a person narrating: what they do, and the step that triggers the bug ("Click Subscribe (this triggered the bug)"). Use at least one check per claim the video makes.
 
@@ -65,9 +67,23 @@ Without captions (the default) the video has no caption strip and shorter holds.
 
 First run on a new machine: if Playwright reports a missing ffmpeg, run `node node_modules/playwright-core/cli.js install ffmpeg` in `scripts/`. On macOS, Homebrew's `ffmpeg` has no `drawtext` or `subtitles`; install `ffmpeg-full` and put `$(brew --prefix ffmpeg-full)/bin` first on `PATH`. It records with Playwright's Chromium: run `node node_modules/playwright-core/cli.js install chromium` in `scripts/` once. `VIDEO_QA_CHANNEL=chrome` uses installed Chrome instead, but its headless mode on macOS drew the page into only part of the video frame. `VIDEO_QA_HEADED=1` shows the browser while recording.
 
-The recorder moves a visible cursor to each target in one quick eased glide, types at a brisk uneven rhythm (faster for long values) and pauses only briefly around each step, so the flow looks like a person who knows the app.
+The video should look like a person who knows the app recorded it. The recorder draws the usual pointer (arrow, hand over what is clickable, I-beam over text fields), moves it on a slightly curved, eased path, lets it settle and clicks where it rests, scrolls smoothly to off-screen targets, types unevenly and varies its pauses.
 
-Waiting is cut from the video, keeping a short blink at each end: a `goto` page load, the whole wait of a `wait_for`, the page load or fetch/XHR traffic (a Turbo Drive or SPA visit) that any other action starts, including one sent just after it (an onchange auto-submit, a key press), and a check's polling, which keeps about 0.3s at each end. The cursor glide, the typing, `wait` steps and the holds stay. Caption times shift to match. A failed check's caption keeps the real wait, such as `FAIL: no error shown (waited 5.0s)`; `results.json` records `trimmedMs` per version and `waitedMs`, the real wait, for every check. When the claim is about speed (a slow page, a spinner that never ends), set `"trimWaits": false` so the video shows real time.
+The video should be about as long as the actions, not the loading. By default the recorder cuts:
+
+- Blank footage at the start and around page loads: a white or one-colour screen, with or without a small spinner. So every clip starts on a painted page.
+- Waiting: a `goto` page load, a `wait_for`, the page load or fetch/XHR traffic an action starts (including one sent just after it), and a check's polling, keeping a blink at each end. When a check that looks at the page passes after more than 1s, everything since the action before it is cut, so a loading skeleton or spinner goes too.
+- Without captions, any unchanged screen after 1.2 to 1.7s (a long `wait` step included), and the pause between checks that follow each other.
+
+What it never cuts as blank: a screen with nothing painted after it, a screen during a failed step, and a screen on which `expect_visible` or `expect_text` passed. A failed check's caption keeps the real wait, such as `FAIL: no error shown (waited 5.0s)`. Caption times shift to match. `results.json` records per version `seconds` (the clip length), `trimmedMs`, `blankMs` (found blank), and `waitedMs` for every check. Nothing is added over the app except the pointer, and no step, check or verdict depends on the trimming.
+
+Cutting removes what happened while loading. Set `"trimWaits": false` when the claim is about that: speed, a spinner that never ends, a flash, flicker, white screen, or a panel that appears and disappears during a load. Such a video keeps real time and every frame. The page background is not overridden: white that the app paints is the app's, and is only ever removed by cutting.
+
+To share several recordings as one file, join their clean clips and nothing else (no cards, no pauses); each already starts on a painted page:
+
+```bash
+ffmpeg -i <first>.mp4 -i <second>.mp4 -filter_complex concat=n=2:v=1[v] -map '[v]' -c:v libx264 -pix_fmt yuv420p -movflags +faststart <joined>.mp4
+```
 
 ## 5. Read the verdict and check the video
 
@@ -86,6 +102,24 @@ An invalid scenario (unknown action or role, no check, wrong version count, `cap
 
 Before reporting, look at the video yourself: the recorder writes `before-sheet.png` and `after-sheet.png`, twelve frames spread across each whole clean clip (`<id>-before.mp4`, `<id>-after.mp4`). Read both, then pull one full-size frame from each clean clip (`ffmpeg -y -sseof -1 -i <id>-before.mp4 -frames:v 1 before-frame.png`, the same for after) and read it: at contact sheet size a grey band or a cut-off page is easy to miss. `*-final.png` is a page screenshot, not a video frame, so it cannot show this. Confirm the page fills the frame (down to the caption strip when captions are on), any captions match what is on screen, the bug is visible on BEFORE and the fix on AFTER. A wrong selector or a check that passes for the wrong reason makes the video misleading: fix the scenario and record again. Never edit captions or cut footage to change what a check showed.
 
+## 6. Review before posting (mandatory)
+
+Never post, send or hand over a video you have not reviewed. This applies to the exact file that will be shared, after any joining or re-encoding. Extract frames across the whole video, two per second, and read every sheet written:
+
+```bash
+ffprobe -v error -show_entries format=duration -of csv=p=0 <video>.mp4
+ffmpeg -y -i <video>.mp4 -vf "fps=2,scale=320:-1,tile=6x8" <run folder>/review-%02d.png
+```
+
+Check all four, and report each with the length:
+
+1. Length: close to the time the actions take. A short flow is tens of seconds; anything near a minute needs a reason.
+2. No white or blank frames, at the start, between pages or at joins.
+3. No long loading spans: spinners or skeletons in more than two frames in a row (over 1s) are too long.
+4. Every step the video claims to prove is visible: the action, then its result.
+
+If any fails, fix the scenario (usually a missing content check after a load, or a padding `wait`) and record again, then review the new file. Keep a loading or blank span only when it is what the video is about (`"trimWaits": false`), and say so when posting.
+
 ## Outputs
 
 With captions on, every video, contact sheet and `*-final.png` shows the step captions in a dark strip below the page, sized for the longest caption, so a caption never covers the page. In the run folder:
@@ -99,4 +133,4 @@ Keep videos out of git. Report the verdict, the absolute paths of `<id>-before.m
 
 ## Honesty
 
-The pacing and the cut waits make the video watchable; they are not a claim that a person tested it or that the app responded instantly. Do not add a named tester or text saying it was recorded manually. If the user wants that, say once that the video was automated and leave it out.
+The pointer, the pacing and the cut loading make the video watchable; they are not a claim that a person tested it or that the app responded instantly. If asked how it was made, say it was an automated recording of the real app with loading time cut. Do not add a named tester or text saying it was recorded manually. If the user wants that, say once that the video was automated and leave it out.

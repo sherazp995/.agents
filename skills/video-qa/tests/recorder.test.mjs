@@ -453,3 +453,64 @@ test('a click with button "right" opens a context menu, and an unknown button is
     rmSync(bad.dir, { recursive: true, force: true });
   }
 });
+
+// Frames of a clip that are mostly white.
+const whiteFrames = (file) => {
+  const log = execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-i', file, '-vf',
+    'signalstats,metadata=mode=print:key=lavfi.signalstats.YAVG:file=-', '-f', 'null', '-']).toString();
+  return [...log.matchAll(/YAVG=([\d.]+)/g)].filter(([, y]) => y > 200).length;
+};
+
+test('a slow load that flashes white leaves no white frame, unless trimWaits is false', { skip }, async () => {
+  // The server answers late, then the app shows a white screen before its dark content.
+  const server = await serve(`<!doctype html><body style="margin:0;background:#fff"><script>setTimeout(() => {
+    document.body.style.background = '#111';
+    document.body.innerHTML = '<div style="width:200px;height:360px;background:#333;color:#fff">Menu</div>';
+  }, 1200);</script>`, 1500);
+  const spec = (trimWaits) => ({
+    ...scenario('Flash', null, null), pace: undefined, trimWaits,
+    versions: [{ label: 'AFTER', baseUrl: urlOf(server) }],
+    steps: [
+      { caption: 'Open', action: 'goto', url: '/' },
+      { caption: 'See menu', action: 'expect_visible', selector: 'text=Menu' },
+      { caption: 'Open again', action: 'goto', url: '/?again' },
+      { caption: 'See menu again', action: 'expect_visible', selector: 'text=Menu' },
+    ],
+  });
+  const runs = [];
+  try {
+    runs.push(await record(spec(true)), await record(spec(undefined)), await record(spec(false)));
+    const [trimmed, byDefault, real] = runs;
+    for (const run of [trimmed, byDefault]) {
+      assert.equal(run.code, 0, run.stderr);
+      assert.equal(whiteFrames(join(run.dir, 'flow-after.mp4')), 0);
+      assert.ok(run.results.versions[0].seconds < 5, `${run.results.versions[0].seconds}s`);
+    }
+    assert.ok(whiteFrames(join(real.dir, 'flow-after.mp4')) > 40);
+  } finally {
+    server.close();
+    runs.forEach((run) => rmSync(run.dir, { recursive: true, force: true }));
+  }
+});
+
+test('a page that turns blank and stays blank is evidence and is kept', { skip }, async () => {
+  const server = await listen((req, res) => res.end(req.url === '/blank'
+    ? '<!doctype html><body style="background:#fff">'
+    : '<!doctype html><body style="margin:0;background:#111"><a href="/blank" style="display:block;width:200px;height:360px;background:#555">Save</a>'));
+  const run = await record({
+    ...scenario('White screen', null, null), pace: undefined,
+    versions: [{ label: 'AFTER', baseUrl: urlOf(server) }],
+    steps: [
+      { caption: 'Open', action: 'goto', url: '/' },
+      { caption: 'Click Save', action: 'click', selector: 'text=Save' },
+      { caption: 'See saved', action: 'expect_text', text: 'Saved', timeoutMs: 1500 },
+    ],
+  });
+  try {
+    assert.equal(run.code, 1, run.stderr);
+    assert.ok(whiteFrames(join(run.dir, 'flow-after.mp4')) > 10, 'the blank screen was cut');
+  } finally {
+    server.close();
+    rmSync(run.dir, { recursive: true, force: true });
+  }
+});

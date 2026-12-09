@@ -19,10 +19,18 @@ const EDGE_MARKER = { css: '#ff00ff', size: 8 };
 // Waits (page loads, checks polling for something) are cut from the video, keeping this much of each end.
 const LOAD_EDGE_MS = 150;
 const CHECK_EDGE_MS = 300;
+// A check that waits longer than this to pass was waiting for the screen to load.
+const LOADING_MS = 1000;
 // How long an action's page load or fetch may take to start, and the network quiet that ends it.
 const SETTLE_MS = 300;
 // The longest an action waits for its fetch/XHR traffic, so a request that never ends (polling, a hung fetch) cannot stall a step.
 const TRAFFIC_WAIT_MS = 2000;
+// The recording is also read back as small grey frames, to find footage that shows nothing.
+const SAMPLE = { width: 160, height: 90 };
+// A frame is blank when under this share of it differs from its main shade: an empty page, or one with only a spinner.
+const BLANK_SHARE = 0.005;
+// The longest an unchanged screen stays in the video, varied so pauses are not all alike.
+const STILL_MS = [1200, 1700];
 
 const USAGE = 'usage: record.mjs <scenario.json> [output-dir] [--captions on|off] [--full]';
 const argv = process.argv.slice(2);
@@ -73,31 +81,66 @@ const pause = (page, min, max) => (HUMAN ? page.waitForTimeout(jitter(min, max))
 const READ_PAUSE_MS = CAPTIONS ? [250, 500] : [80, 200];
 const HOLD_MS = CAPTIONS ? { action: 700, check: 1500 } : { action: 350, check: 700 };
 
-// Headless recordings have no OS pointer, so draw one that follows the mouse and pulses on click.
+// Headless recordings have no OS pointer, so draw the usual one: an arrow, a hand over what is clickable, an I-beam over text fields.
+const svg = (width, height, body) => `url("data:image/svg+xml,${encodeURIComponent(
+  `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${body}</svg>`)}")`;
+const HAND = 'M5.5 13V2.8c0-2 3-2 3 0V10l1-.2c.3-1.5 2.8-1.3 2.9.2l.5.2c.6-1.2 2.7-1 2.8.5l.4.2c.8-1 2.6-.6 2.6 1V16'
+  + 'c0 4-2 7-6 7H10c-2.5 0-3.5-1.5-8-8-1-1.7 1-3 2.5-1.5Z';
+const IBEAM = 'M2 1.5c2 0 3 .5 3 2v11c0 1.5-1 2-3 2M8 1.5c-2 0-3 .5-3 2v11c0 1.5 1 2 3 2';
+// x and y are the hotspot, the point of the picture that clicks.
+const CURSORS = {
+  arrow: { x: 1, y: 1, w: 16, h: 23, image: svg(16, 23,
+    '<path d="M1 1V18.2L5 14.4L7.8 21L11.1 19.6L8.3 13.2H13.8Z" fill="#000" stroke="#fff" stroke-width="1.3"/>') },
+  hand: { x: 7, y: 1, w: 20, h: 24, image: svg(20, 24,
+    `<path d="${HAND}" fill="#fff" stroke="#000" stroke-width="1.2" stroke-linejoin="round"/>`) },
+  text: { x: 5, y: 9, w: 10, h: 18, image: svg(10, 18,
+    `<path d="${IBEAM}" fill="none" stroke="#fff" stroke-width="3"/><path d="${IBEAM}" fill="none" stroke="#000" stroke-width="1.2"/>`) },
+};
 const CURSOR_SCRIPT = `
   window.addEventListener('DOMContentLoaded', () => {
+    const shapes = ${JSON.stringify(CURSORS)};
     const c = document.createElement('div');
     c.setAttribute('aria-hidden', 'true');
-    c.style.cssText = 'position:fixed;z-index:2147483647;pointer-events:none;width:22px;height:22px;'
-      + 'left:-40px;top:-40px;transition:transform .12s;'
-      + 'background:url("data:image/svg+xml;utf8,<svg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 22 22%27>'
-      + '<path d=%27M2 1l15 11-6.5 1.2L14 20l-3 1.3-3.4-6.9L2 18z%27 fill=%27black%27 stroke=%27white%27 stroke-width=%271.4%27/></svg>") no-repeat';
+    c.style.cssText = 'position:fixed;z-index:2147483647;pointer-events:none;left:-40px;top:-40px';
     document.documentElement.appendChild(c);
-    document.addEventListener('mousemove', (e) => { c.style.left = e.clientX + 'px'; c.style.top = e.clientY + 'px'; }, true);
-    document.addEventListener('mousedown', () => { c.style.transform = 'scale(.8)'; }, true);
-    document.addEventListener('mouseup', () => { c.style.transform = ''; }, true);
+    const place = (x, y) => {
+      const el = document.elementFromPoint(x, y);
+      const wanted = el ? getComputedStyle(el).cursor : 'auto';
+      const field = el?.matches('textarea, [contenteditable=""], [contenteditable=true], '
+        + 'input:not([type=checkbox], [type=radio], [type=button], [type=submit], [type=reset], [type=range], [type=file], [type=color])');
+      const s = shapes[wanted === 'pointer' ? 'hand' : wanted === 'text' || (wanted === 'auto' && field) ? 'text' : 'arrow'];
+      Object.assign(c.style, { left: (x - s.x) + 'px', top: (y - s.y) + 'px', width: s.w + 'px', height: s.h + 'px',
+        background: s.image + ' no-repeat' });
+    };
+    // Lets the recorder show the pointer on a freshly loaded page without sending the page any mouse event.
+    window.__videoQaCursor = place;
+    for (const type of ['mousemove', 'mouseup']) document.addEventListener(type, (e) => place(e.clientX, e.clientY), true);
   });`;
 
 let mouse = { x: 640, y: 360 };
-// One quick eased glide (0.2 to 0.45s), fast at the start and settling on the target, like a hand on a mouse.
-async function glide(page, x, y) {
+// A hand on a mouse: a slightly bent path, slow to start and to arrive, taking longer for a far or small target.
+async function glide(page, x, y, size) {
   const from = mouse;
-  const duration = Math.min(450, Math.max(200, Math.hypot(x - from.x, y - from.y) * 0.6));
-  const steps = Math.max(6, Math.round(duration / 25));
-  for (let i = 1; i <= steps; i += 1) {
-    const eased = 1 - (1 - i / steps) ** 3;
-    await page.mouse.move(from.x + (x - from.x) * eased, from.y + (y - from.y) * eased);
-    await page.waitForTimeout(duration / steps);
+  const dx = x - from.x;
+  const dy = y - from.y;
+  const distance = Math.hypot(dx, dy);
+  if (distance >= 2) {
+    const duration = Math.min(850, 170 + 110 * Math.log2(1 + distance / Math.max(size, 12))) * jitter(0.85, 1.15);
+    const bend = Math.min(40, distance * jitter(0.04, 0.12)) * (Math.random() < 0.5 ? -1 : 1);
+    const control = (along, share) => ({
+      x: from.x + dx * along - (dy / distance) * bend * share,
+      y: from.y + dy * along + (dx / distance) * bend * share,
+    });
+    const c1 = control(jitter(0.2, 0.4), 1);
+    const c2 = control(jitter(0.65, 0.85), jitter(0.2, 0.6));
+    const started = Date.now();
+    for (let t = 0; t < 1;) {
+      t = Math.min(1, (Date.now() - started) / duration);
+      const e = t * t * t * (10 + t * (6 * t - 15));
+      const at = (axis, to) => (1 - e) ** 3 * from[axis] + 3 * (1 - e) ** 2 * e * c1[axis] + 3 * (1 - e) * e ** 2 * c2[axis] + e ** 3 * to;
+      await page.mouse.move(at('x', x), at('y', y));
+      await page.waitForTimeout(16);
+    }
   }
   mouse = { x, y };
 }
@@ -105,20 +148,39 @@ async function glide(page, x, y) {
 // acted.at records when the action itself took place, after the cursor glide and the typing, so a cut never removes them.
 async function moveTo(page, selector, acted) {
   const target = page.locator(selector).first();
+  if (HUMAN) {
+    // Scroll to an off-screen target visibly instead of jumping there.
+    const scrolled = await target.evaluate((el) => {
+      const { top, bottom } = el.getBoundingClientRect();
+      const away = top < 0 || bottom > window.innerHeight;
+      if (away) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return away;
+    });
+    if (scrolled) await pause(page, 500, 700);
+  }
   await target.scrollIntoViewIfNeeded();
-  if (!HUMAN) return target;
+  if (!HUMAN) return { target };
   const box = await target.boundingBox();
+  let position;
   if (box) {
-    await glide(page, box.x + box.width * jitter(0.35, 0.65), box.y + box.height * jitter(0.35, 0.65));
-    await pause(page, 60, 150);
+    const x = box.x + box.width * jitter(0.35, 0.65);
+    const y = box.y + box.height * jitter(0.35, 0.65);
+    await glide(page, x, y, Math.min(box.width, box.height));
+    await pause(page, 110, 260);
+    // Click where the pointer rests, so it does not jump to the middle; not when something else is at that point.
+    const hit = await target.evaluate((el, at) => el.contains(document.elementFromPoint(at.x, at.y)), { x, y });
+    if (hit) position = { x: x - box.x, y: y - box.y };
   }
   acted.at = Date.now();
-  return target;
+  return { target, position };
 }
 
+// Click options: where the pointer rests, with the button held down as briefly as a finger holds it.
+const clickAt = (position, extra) => ({ ...extra, ...(position && { position }), ...(HUMAN && { delay: jitter(50, 110) }) });
+
 async function humanType(page, selector, value, clear, acted) {
-  const target = await moveTo(page, selector, acted);
-  await target.click();
+  const { target, position } = await moveTo(page, selector, acted);
+  await target.click(clickAt(position));
   // fill starts empty; type appends, so put the caret after the existing text.
   if (clear) await target.fill('');
   else await target.press('End');
@@ -126,9 +188,14 @@ async function humanType(page, selector, value, clear, acted) {
   const speed = Math.min(1, 30 / value.length);
   if (!HUMAN) await page.keyboard.type(value);
   else {
+    let previous = '';
     for (const ch of value) {
       await page.keyboard.type(ch);
-      await page.waitForTimeout(Math.max(12, speed * (ch === ' ' || ch === '@' ? jitter(80, 160) : jitter(30, 80))));
+      // Uneven keys, slower at the start of a word, now and then a short hesitation.
+      const delay = jitter(40, 120) + (previous && ' @._-'.includes(previous) ? jitter(40, 130) : 0)
+        + (Math.random() < 0.06 ? jitter(180, 400) : 0);
+      await page.waitForTimeout(Math.max(12, speed * delay));
+      previous = ch;
     }
   }
   acted.at = Date.now();
@@ -141,13 +208,19 @@ const ACTIONS = {
     await page.waitForLoadState('networkidle', { timeout: TRAFFIC_WAIT_MS }).catch(() => {});
   },
   // `button: "right"` opens a context menu; the cursor glides there first, so hover-driven menus see it.
-  click: async (page, s, base, acted) => (await moveTo(page, s.selector, acted)).click(s.button ? { button: s.button } : undefined),
+  click: async (page, s, base, acted) => {
+    const { target, position } = await moveTo(page, s.selector, acted);
+    await target.click(clickAt(position, s.button && { button: s.button }));
+  },
   fill: (page, s, base, acted) => humanType(page, s.selector, String(s.value ?? ''), true, acted),
   type: (page, s, base, acted) => humanType(page, s.selector, String(s.value ?? ''), false, acted),
   press: (page, s) => page.keyboard.press(s.key),
-  select: async (page, s, base, acted) => (await moveTo(page, s.selector, acted)).selectOption(s.value),
+  select: async (page, s, base, acted) => (await moveTo(page, s.selector, acted)).target.selectOption(s.value),
   hover: (page, s, base, acted) => moveTo(page, s.selector, acted),
-  check: async (page, s, base, acted) => (await moveTo(page, s.selector, acted)).check(),
+  check: async (page, s, base, acted) => {
+    const { target, position } = await moveTo(page, s.selector, acted);
+    await target.check(clickAt(position));
+  },
   wait: (page, s) => page.waitForTimeout(s.ms ?? 1000),
   wait_for: (page, s) => page.locator(s.selector).first().waitFor(),
   scroll: (page, s, base, acted) => moveTo(page, s.selector, acted),
@@ -271,6 +344,70 @@ function markIdle(cuts, from, to, edge) {
 // A time on the recording's clock, moved earlier by every cut that comes before it.
 const afterCuts = (cuts, t) => t - cuts.reduce((sum, c) => sum + Math.max(0, Math.min(t, c.end) - c.start), 0);
 
+// The recording as small grey frames at the video's frame rate, up to the frame check's markers.
+function sampleFrames(webm, end) {
+  const raw = execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-i', webm, '-vf',
+    `${end ? `trim=end=${end.toFixed(3)},` : ''}fps=${FPS},scale=${SAMPLE.width}:${SAMPLE.height}:flags=area,format=gray`,
+    '-f', 'rawvideo', '-'], { maxBuffer: 1024 ** 3 });
+  const size = SAMPLE.width * SAMPLE.height;
+  return Array.from({ length: Math.floor(raw.length / size) }, (_, i) => raw.subarray(i * size, (i + 1) * size));
+}
+
+function isBlank(pixels) {
+  const counts = new Array(256).fill(0);
+  for (const value of pixels) counts[value] += 1;
+  const main = counts.indexOf(Math.max(...counts));
+  const alike = counts.slice(Math.max(0, main - 4), main + 5).reduce((sum, n) => sum + n, 0);
+  return pixels.length - alike < pixels.length * BLANK_SHARE;
+}
+
+const sameScreen = (a, b) => a.every((value, i) => Math.abs(value - b[i]) <= 6);
+
+const frameMs = (i) => (i * 1000) / FPS;
+
+// Blank footage while a page opens: at the very start, or around a page load. A blank screen is kept when
+// nothing is painted after it, when a step failed during it, or when a check found its content on it.
+function blankCuts(frames, { loads, failed, seen }) {
+  const cuts = [];
+  const blank = frames.map(isBlank);
+  for (let i = 0; i < frames.length; i += 1) {
+    if (!blank[i]) continue;
+    let j = i;
+    while (blank[j]) j += 1;
+    const [start, end] = [frameMs(i), frameMs(j)];
+    const loading = i === 0 || loads.some((t) => t >= start - 1000 && t <= end);
+    const evidence = failed.some((f) => f.from < end && f.to > start) || seen.some((t) => t >= start && t <= end - 300);
+    if (j < frames.length && loading && !evidence) cuts.push({ start: Math.max(0, start - 1), end: end - 1 });
+    i = j;
+  }
+  return cuts;
+}
+
+// An unchanged screen held longer than a person would look at it: the extra frames are copies, so nothing is lost.
+function stillCuts(frames) {
+  const cuts = [];
+  let i = 0;
+  while (i < frames.length) {
+    let j = i + 1;
+    while (j < frames.length && sameScreen(frames[i], frames[j])) j += 1;
+    const keep = jitter(...STILL_MS);
+    if (frameMs(j - i) > keep) cuts.push({ start: frameMs(i) + keep, end: frameMs(j) - 1 });
+    i = j;
+  }
+  return cuts;
+}
+
+// Overlapping cuts become one, so no millisecond is counted twice when caption times shift.
+function mergeCuts(cuts) {
+  const merged = [];
+  for (const cut of [...cuts].sort((a, b) => a.start - b.start)) {
+    const last = merged.at(-1);
+    if (last && cut.start <= last.end) last.end = Math.max(last.end, cut.end);
+    else merged.push({ ...cut });
+  }
+  return merged;
+}
+
 function captionFor(step, index, total, outcome) {
   const prefix = `Step ${index + 1}/${total}: ${step.caption}`;
   if (!outcome) return prefix;
@@ -291,6 +428,12 @@ async function recordVersion(browser, version) {
   const page = await context.newPage();
   mouse = { x: viewport.width / 2, y: viewport.height / 2 };
   const t0 = Date.now();
+  // A new page starts without the drawn pointer's position; put it back where the mouse is.
+  if (HUMAN) page.on('domcontentloaded', () => page.evaluate(({ x, y }) => window.__videoQaCursor?.(x, y), mouse).catch(() => {}));
+  // When pages were requested and shown, when steps failed and when a check found content: what blankCuts needs.
+  const marks = { loads: [], failed: [], seen: [] };
+  // A slow server answers long after the request, and the blank screen starts only then.
+  page.on('framenavigated', (shown) => shown === page.mainFrame() && marks.loads.push(Date.now() - t0));
   const consoleErrors = [];
   page.on('console', (msg) => msg.type() === 'error' && consoleErrors.push(msg.text()));
   page.on('pageerror', (err) => consoleErrors.push(err.message));
@@ -306,7 +449,9 @@ async function recordVersion(browser, version) {
       traffic.pending.add(request);
       traffic.last = now();
     }
-    if (navigation || !request.isNavigationRequest() || request.frame() !== page.mainFrame()) return;
+    if (!request.isNavigationRequest() || request.frame() !== page.mainFrame()) return;
+    marks.loads.push(now());
+    if (navigation) return;
     navigation = { start: now(), loaded: pageLoaded(page, request) };
   });
   const finished = (request) => { if (traffic.pending.delete(request)) traffic.last = now(); };
@@ -330,15 +475,19 @@ async function recordVersion(browser, version) {
   }
 
   const cues = [];
-  const cuts = [];
+  let cuts = [];
   const results = [];
   const steps = scenario.steps;
   let aborted = false;
+  // Without captions, checks that follow each other are read in one look instead of one pause each.
+  let looking = false;
+  // When the last action that can start loading returned; a slow passing check cuts everything since then.
+  let loadingFrom = null;
 
   for (const [i, step] of steps.entries()) {
     const start = Date.now() - t0;
     // Caption appears first, then a beat to "read" it before acting, like a person would. A blank first page has nothing to read.
-    if (page.url() !== 'about:blank') await pause(page, ...READ_PAUSE_MS);
+    if (page.url() !== 'about:blank' && !looking) await pause(page, ...READ_PAUSE_MS);
     const kind = EXPECTATIONS[step.action] ? 'check' : 'action';
     let outcome = null;
     if (aborted) {
@@ -354,7 +503,11 @@ async function recordVersion(browser, version) {
         const note = `${step.fail || err.message.split('\n')[0]} (waited ${(waitedMs / 1000).toFixed(1)}s)`;
         outcome = { ok: false, note, waitedMs };
       }
-      markIdle(cuts, from, now(), CHECK_EDGE_MS);
+      // expect_url can pass before anything is drawn, so only a check that looks at the screen ends the loading.
+      const looks = step.action !== 'expect_url';
+      if (outcome.ok && looks && outcome.waitedMs > LOADING_MS) markIdle(cuts, loadingFrom ?? from, now(), LOAD_EDGE_MS);
+      else markIdle(cuts, from, now(), CHECK_EDGE_MS);
+      if (looks || !outcome.ok) loadingFrom = null;
     } else {
       // A missing selector should fail in seconds, not record 30s of a frozen page.
       page.setDefaultTimeout(step.timeoutMs ?? (step.action === 'goto' ? NAVIGATION_TIMEOUT_MS : ACTION_TIMEOUT_MS));
@@ -373,8 +526,13 @@ async function recordVersion(browser, version) {
         outcome = { ok: false, note: `could not ${step.action}: ${err.message.split('\n')[0]}` };
         aborted = true;
       }
+      loadingFrom = aborted || ['wait', 'hover', 'scroll'].includes(step.action) ? null : now();
     }
-    await page.waitForTimeout(step.holdMs ?? (outcome ? HOLD_MS.check : HOLD_MS.action));
+    if (outcome && !outcome.ok) marks.failed.push({ from: start, to: now() });
+    else if (['expect_visible', 'expect_text'].includes(step.action)) marks.seen.push(now());
+    looking = Boolean(HUMAN && !CAPTIONS && kind === 'check' && outcome.ok && EXPECTATIONS[steps[i + 1]?.action]);
+    const hold = (outcome ? HOLD_MS.check : HOLD_MS.action) * (HUMAN ? jitter(0.75, 1.3) : 1);
+    await page.waitForTimeout(step.holdMs ?? (looking ? jitter(80, 160) : hold));
     cues.push({ start, end: now(), text: captionFor(step, i, steps.length, outcome) });
     results.push({ step: i + 1, caption: step.caption, action: step.action, kind, ...(outcome || { ok: true, note: 'done' }) });
   }
@@ -417,14 +575,24 @@ async function recordVersion(browser, version) {
   const webm = join(rawDir, `${slug}.webm`);
   renameSync(await video.path(), webm);
 
+  const checked = covered === true ? { ok: true, skipped: 'the page covers the viewport edges' }
+    : covered ? { ok: false, note: `frame check could not run: ${covered}` } : frameCheck(webm);
+  let blankMs = 0;
+  if (TRIM) {
+    const frames = sampleFrames(webm, checked.markerAt);
+    const blank = blankCuts(frames, marks);
+    blankMs = Math.round(blank.reduce((sum, c) => sum + c.end - c.start, 0));
+    // Captions need their reading time, so only a video without them has still screens shortened.
+    cuts = mergeCuts([...cuts, ...blank, ...(CAPTIONS ? [] : stillCuts(frames))]);
+  }
+
   const shifted = cues.map((c) => ({ ...c, start: afterCuts(cuts, c.start), end: afterCuts(cuts, c.end) }));
   writeFileSync(join(outDir, `${slug}.srt`), shifted
     .map((c, i) => `${i + 1}\n${srtTime(c.start)} --> ${srtTime(c.end)}\n${c.text}\n`).join('\n'));
 
   const trimmedMs = Math.round(cuts.reduce((sum, c) => sum + c.end - c.start, 0));
-  return { ...version, slug, webm, cues: shifted, cuts, trimmedMs, results, aborted, consoleErrors, pageShot,
-    frameCheck: covered === true ? { ok: true, skipped: 'the page covers the viewport edges' }
-      : covered ? { ok: false, note: `frame check could not run: ${covered}` } : frameCheck(webm), screenshot: join(outDir, `${slug}-final.png`) };
+  return { ...version, slug, webm, cues: shifted, cuts, trimmedMs, blankMs, results, aborted, consoleErrors, pageShot,
+    frameCheck: checked, screenshot: join(outDir, `${slug}-final.png`) };
 }
 
 // Some browsers draw the page into only part of the video frame and fill the rest with grey (installed
@@ -527,10 +695,12 @@ function burnCaptions(rec) {
 // <id>-before.mp4 and <id>-after.mp4; a version without a role keeps its slug.
 const cleanName = (rec) => `${scenario.id || 'video-qa'}-${rec.role || rec.slug}.mp4`;
 
+const secondsOf = (clip) => Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration',
+  '-of', 'csv=p=0', join(outDir, clip)]).toString().trim());
+
 // Twelve frames spread evenly over the whole clip, so a reviewer sees the trigger and the result.
 function contactSheet(clip, sheet) {
-  const seconds = Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration',
-    '-of', 'csv=p=0', join(outDir, clip)]).toString().trim());
+  const seconds = secondsOf(clip);
   ffmpeg(['-i', clip, '-vf', `fps=${(12 / seconds).toFixed(4)},scale=640:-1,tile=4x3`, '-frames:v', '1', sheet]);
 }
 
@@ -610,8 +780,8 @@ const report = {
   captions: CAPTIONS,
   video: FULL ? join(outDir, finalName) : null,
   sideBySide: FULL && existsSync(join(outDir, 'side-by-side.mp4')) ? join(outDir, 'side-by-side.mp4') : null,
-  versions: recordings.map(({ label, detail, baseUrl, role, slug, results, aborted, frameCheck, consoleErrors, screenshot, trimmedMs }) => ({
-    label, detail, baseUrl, role, trimmedMs, clip: FULL ? join(outDir, `${slug}.mp4`) : null,
+  versions: recordings.map(({ label, detail, baseUrl, role, slug, results, aborted, frameCheck, consoleErrors, screenshot, trimmedMs, blankMs }) => ({
+    label, detail, baseUrl, role, seconds: secondsOf(cleanName({ role, slug })), trimmedMs, blankMs, clip: FULL ? join(outDir, `${slug}.mp4`) : null,
     cleanClip: join(outDir, cleanName({ role, slug })), captions: join(outDir, `${slug}.srt`),
     sheet: join(outDir, `${slug}-sheet.png`), screenshot, aborted, frameCheck, results, consoleErrors,
   })),
@@ -620,6 +790,7 @@ writeFileSync(join(outDir, 'results.json'), JSON.stringify(report, null, 2));
 console.log(JSON.stringify({ verdict: outcome, video: report.video, sideBySide: report.sideBySide,
   cleanClips: report.versions.map((v) => v.cleanClip),
   sheets: report.versions.map((v) => v.sheet),
+  seconds: report.versions.map((v) => v.seconds),
   summary: recordings.map(summaryLine) }, null, 2));
 const EXIT_CODES = { FIXED: 0, WORKING: 0, INCOMPLETE: 2 };
 process.exitCode = EXIT_CODES[outcome] ?? 1;

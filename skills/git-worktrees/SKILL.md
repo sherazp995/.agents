@@ -47,6 +47,12 @@ came from a correction or preference the user gave in a past session.
 - `zubair549/cohabit-web`: branch from `origin/develop`.
 - `cohabitplatforms/cohabit-web`: branch from `origin/staging` (memory `cohabit-base-branch-staging`).
 
+### Removing many worktrees
+
+- Survey first, then remove only those exact paths. Never re-list at removal time or filter a fresh `git worktree list`: other sessions add worktrees mid-run.
+- Right before removing, check for live sessions or servers in each path.
+- Do not run `git worktree prune` in a shared repo.
+
 ## Why
 
 - 2026-10-13: "Every agent is starting random worktrees. So we should follow a convention." Then: "the throwaway worktrees can be in some separate folders because I'm not currently working on them."
