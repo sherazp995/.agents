@@ -51,6 +51,19 @@ class AddTests(AccountCase):
         self.assertEqual(self.recorded(), [{'client': 'claude', 'alias': 'work', 'dir': '~/.work'}])
         self.assertIn('run `work` and sign in', result.stdout)
 
+    def test_a_shared_entry_the_first_login_links_elsewhere_is_linked_straight_to_it(self):
+        (self.home / 'store').mkdir()
+        (self.home / 'store/settings.json').write_text('{"a": 1}')
+        (self.home / '.claude/settings.json').unlink()
+        (self.home / '.claude/settings.json').symlink_to('../store/settings.json')
+
+        result = self.account('add', 'claude', 'work')
+        (self.home / '.claude').rename(self.home / '.claude-renamed')
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(os.readlink(self.home / '.work/settings.json'), '../store/settings.json')
+        self.assertEqual((self.home / '.work/settings.json').read_text(), '{"a": 1}')
+
     def test_an_account_folder_reached_through_a_symlink_gets_working_links(self):
         (self.home / 'accounts/work').mkdir(parents=True)
         (self.home / '.work').symlink_to(self.home / 'accounts/work')
