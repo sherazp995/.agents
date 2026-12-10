@@ -5,13 +5,11 @@ description: Ruby on Rails design and review checklist. Use when building, chang
 
 # Rails engineering
 
-Apply the Ruby/Rails, ViewComponent, forms/Turbo and security rules in `~/.agents/AGENTS-RULES.md` (rules 1-16, 26-29, 38-40). The project's own `CLAUDE.md`/`AGENTS.md` wins over this skill. Tests follow `writing-specs`.
+Apply the ViewComponent and forms/Turbo rules in `~/.agents/AGENTS-RULES.md` (rules 15, 38, 40); Codex also applies `~/.agents/AGENTS-CODEX.md` (rules 1-14, 16, 26-29, 39). The project's own `CLAUDE.md`/`AGENTS.md` wins over this skill. Tests follow `writing-specs`.
 
 ## Defaults
 
 - Work with Rails, not against it: thin controllers, models with care, services for orchestration, query objects for complex reads, form objects for complex writes, ViewComponents for anything more structured than a one-off partial. Neither "service objects everywhere" nor "everything in the model".
-- Controllers parse params, call one service or one model method, and respond.
-- The model is the last line of defence: validations and database constraints there; controllers and forms layer on top.
 - `turbo_frame_tag` + `form_with` for state changes, not JSON plus a custom fetch. One form with several submit buttons, not several forms. Stimulus handles client concerns only and never owns the HTTP call. Slots over manual `render_in`.
 
 ## Check before you write it
@@ -19,10 +17,7 @@ Apply the Ruby/Rails, ViewComponent, forms/Turbo and security rules in `~/.agent
 1. **Concurrency.** What happens when two requests hit this in the same second? Where is the transaction boundary, what unique index or constraint backs the rule?
 2. **N+1.** Every association read in a loop is a bug until proven otherwise. Know `includes`, `preload`, `eager_load`, and `joins` + `references`.
 3. **Migrations.** Reversible (`change` that is unambiguously reversible, or `up`/`down`), generated with `bin/rails g migration`, no table locks on large tables.
-4. **Params.** Strong params; `permit!` is rejected.
-5. **Errors.** Never `rescue Exception`; rescue the specific error you can handle.
-6. **Idiom.** `find_by` over `where(...).first`; `present?`/`blank?` never on booleans; `frozen_string_literal: true`.
-7. **Tests.** No database mocking without a documented reason.
+4. **Tests.** No database mocking without a documented reason.
 
 ## Hold the line
 

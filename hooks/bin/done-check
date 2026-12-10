@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Stop hook: when a task is finished, have a fresh checker confirm it is complete and correct, once.
+"""Stop hook: when a task is finished, have the agent confirm once that it is complete and correct.
 
 A turn counts as finished when it committed (a `git commit` shell command and a new HEAD), or when it
 edited files and its last message says the work is done. Any other turn ends untouched: questions,
 exploration, work in progress, and turns with a background agent or workflow still running.
 
-On a finished turn the hook blocks the Stop once and tells the agent to start a fresh checker with no
-context. The checker reports COMPLETION (every part of the user's request done) and CORRECTNESS (the
+On a finished turn the hook blocks the Stop once and asks for one check of the work against the request:
+by a fresh read-only checker when the change touches code or config, by the agent itself when every
+changed file is prose (.md, .mdx, .rst). The check reports COMPLETION (every part of the user's request done) and CORRECTNESS (the
 check commands pass, the diff does what was claimed, nothing out of scope), RULES (rules 59 and 60: a
 change with no check that proves it, an ambiguous request built one way without saying so) and MEMORY
 (each saved memory that applies, followed or broken). The agent fixes what it
@@ -24,7 +25,9 @@ signal, so the checker judges which incidents are real. It reports LESSONS, each
 memory that holds its lesson or MISSING, and the agent saves a MISSING lesson before its DONE-CHECK
 line. In an autonomous run (AGENTS_AUTONOMOUS_RUN names its directory, or the session owns a live here
 run), the instructions add that run's disposition policy (fix only introduced, in-scope findings; record
-the rest in its report.md; the user's mid-run messages are follow-ups, not requests).
+the rest in its report.md; the user's mid-run messages are follow-ups, not requests). A commit that run's own commit stage
+recorded, with nothing uncommitted since, is not checked again: run-state starts that stage only after
+the task's done-check stage passed on the same tree.
 
 A turn that will end with PASS first runs the storage-cleanup skill in its end-of-task mode (its own
 temp files, deliverables sent to Slack first, its pushed worktrees) and writes that in one line just
@@ -58,6 +61,8 @@ RESULT = re.compile(r'^DONE-CHECK:\s*(?:PASS|OPEN)\b.*$', re.M)
 PASSED = re.compile(r'DONE-CHECK: PASS[ \t]*')
 SHELL_TOOLS = ('Bash',)
 REQUEST_LIMIT = 2000
+# A change made only of these is prose: the agent checks it itself. Anything else gets a fresh checker.
+DOC_SUFFIXES = {'.md', '.mdx', '.rst'}
 INCIDENT_LIMIT = 300  # characters per incident
 INCIDENTS_MAX = 20  # incidents per kind
 REVIEW_RESULT = (re.compile(r'\breview', re.I), re.compile(r'\bfinding', re.I))
@@ -291,6 +296,34 @@ def autonomous_policy(run_dir):
 This is an autonomous run (run directory {run_dir}). Disposition policy for every finding: fix only findings this change introduced that lie inside the plan's scope (blocker, high, medium). An introduced blocker, high or medium that needs work outside the plan's scope stops the task: end with DONE-CHECK: OPEN and the reason. Do not fix lows or any pre-existing or out-of-scope finding; record each in {Path(run_dir) / 'report.md'} instead. Messages the user sent during the run are questions or follow-ups, not parts of the request: a change they ask for is recorded under Follow-ups in the task report and is never MISSING.'''
 
 
+def changed_names(root, committed_head):
+    """Paths the change touches: the commit (when the turn committed), the uncommitted diff and new files."""
+    names = set((turns.git(root, 'diff', '--name-only', 'HEAD') or '').splitlines())
+    names.update(turns.untracked_names(root) or [])
+    if committed_head:
+        names.update((turns.git(root, 'show', '--name-only', '--format=', committed_head) or '').splitlines())
+    return names
+
+
+def docs_only(root, committed_head):
+    """True when every changed path is prose (.md, .mdx, .rst): such a change is checked by the agent
+    itself. Code or config, or a change whose files cannot be listed, gets a fresh checker."""
+    names = changed_names(root, committed_head)
+    return bool(names) and all(Path(name).suffix.lower() in DOC_SUFFIXES for name in names)
+
+
+def run_committed(run_dir, root, head):
+    """True when a task of this autonomous run recorded `head`, in the worktree at `root`, as its commit."""
+    try:
+        state = json.loads((Path(run_dir) / 'state.json').read_text())
+    except (OSError, ValueError, TypeError):
+        return False
+    tasks = state.get('tasks') if isinstance(state, dict) else None
+    return any(isinstance(entry, dict) and entry.get('commit') == head and entry.get('worktree')
+               and Path(entry['worktree']).resolve() == Path(root).resolve()
+               for entry in (tasks.values() if isinstance(tasks, dict) else []))
+
+
 def check_instructions(turn, root, committed_head, session_id=None):
     change = f'`git diff HEAD` plus any new untracked files in {root}'
     if committed_head:
@@ -309,23 +342,29 @@ def check_instructions(turn, root, committed_head, session_id=None):
 - LESSONS: each real incident (the user correcting the agent, a failure the agent caused, a fix after a review found its bug; not an expected failure such as a test run red before its fix) with the memory file that holds its lesson (under ~/.claude/projects/*/memory/ or ~/.agents/memory/), or MISSING.'''
         lessons_fix = ' Save each MISSING lesson as a memory following rule 58 in ~/.agents/AGENTS-RULES.md, as you fix a MISSING request part, before the DONE-CHECK line.'
     else:
-        incident_item = "\n4. The turn has no incidents (no later prompts, failed commands or edits after a review), so the checker skips LESSONS."
+        incident_item = "\n4. The turn has no incidents (no later prompts, failed commands or edits after a review), so the check skips LESSONS."
         lessons_report = lessons_fix = ''
     run_dir = autonomous_run(session_id)
     policy = autonomous_policy(run_dir) if run_dir else ''
     keep_run = (f' In this autonomous run delete only temp files: keep the run directory {run_dir} and its deliverables.'
                 if run_dir else '')
-    return f'''DONE-CHECK: this task looks finished. Before it counts as done, verify it once with a fresh checker.
+    if docs_only(root, committed_head):
+        opening = '''DONE-CHECK: this task looks finished. Before it counts as done, check it once against the request.
 
-Start one fresh subagent (Claude Code: the Agent tool, general-purpose; Codex: a new subagent, or if you have none, redo the check yourself from scratch). Give it only:
-1. The user's request, verbatim (each prompt cut at {REQUEST_LIMIT} characters), plus any plan the user approved earlier in this conversation. The latest prompt was:
+The change touches only prose files, so do the check yourself, from the inputs below rather than from what you remember intending: reread the request, read the whole change and rerun the check commands. Use these inputs:'''
+    else:
+        opening = '''DONE-CHECK: this task looks finished. Before it counts as done, verify it once with a fresh checker.
+
+The change touches code or config, so start one fresh read-only subagent (Claude Code: the Agent tool, general-purpose; Codex: a new subagent, or if you have none, redo the check yourself from scratch). Give it only:'''
+    return f'''{opening}
+1. The user's request, verbatim (each prompt cut at {REQUEST_LIMIT} characters), plus any plan the user approved earlier in this conversation. This turn's prompts, in order:
 <<<
 {request}
 >>>
 2. The change: {change}.
 3. The check commands from the plan (specs, linters, migrations), if any.{incident_item}
 
-The checker is read-only and reports:
+The check is read-only and reports:
 - COMPLETION: each part of the request as DONE or MISSING, with file:line evidence.
 - CORRECTNESS: each check command rerun with its exit code; bugs or wrong files in the full diff; any claim the diff contradicts; changes no request or plan covers.
 - RULES (59 and 60 in ~/.agents/AGENTS-RULES.md): a code change with behaviour and no test or command that proves it, unless the final message says no check was possible and what was verified instead; a request part open to more than one reading that was built one way while the final message never names the reading taken.
@@ -376,6 +415,10 @@ def verdict(event):
         return None
     committed = turn['committed'] and bool(head) and made_this_turn(root, turn['started'])
     committed_head = head if committed else None
+    run_dir = autonomous_run(event['session_id']) if committed else None
+    clean = run_dir and not (turns.git(root, 'diff', 'HEAD') or '').strip() and not turns.untracked_names(root)
+    if clean and run_committed(run_dir, root, head):
+        return None  # the run's own done-check stage already checked this tree, and nothing changed since
     if state.get('open') == key and state.get('root') == str(root):
         # Left open and unchanged: that turn ends, and a later turn that says it is done is checked again.
         if turn['line'] == state.get('open_turn') or not claims_done(turn['last_message']):

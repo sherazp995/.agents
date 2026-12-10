@@ -352,6 +352,30 @@ class TranscriptFallbackTests(HookCase):
         self.assertIn(f'{sys.executable} -m unittest discover -s tests -p test_a.py', verdict['reason'])
         self.assertFalse(marker.exists())
 
+    def test_tests_the_turn_already_ran_after_its_last_edit_are_left_out(self):
+        ran = tool('Bash', 't2', command='python3 -m unittest discover -s tests -p test_a.py')
+        cases = [
+            ('run after the edit', [prompt(), self.edit('lib/a.py'), result(), ran, result('t2')], None),
+            ('run before a later edit', [prompt(), ran, result('t2'), self.edit('lib/a.py'), result()],
+             {'tests/test_a.py'}),
+            ('only one of two run', [prompt(), self.edit('lib/a.py'), self.edit('lib/b.py', 't3'), ran, result('t2')],
+             {'tests/test_b.py'}),
+        ]
+        for name, records, expected in cases:
+            with self.subTest(name):
+                self.assertEqual(self.ran_tests(transcript_path=self.transcript(*records)), expected)
+
+    def test_a_command_that_only_names_a_test_does_not_count_as_running_it(self):
+        cases = [
+            ('staged for a commit', 'git add -- lib/a.py tests/test_a.py'),
+            ('read', 'cat tests/test_a.py'),
+            ('a runner on a test whose name ends the same', 'python3 -m pytest tests/subtest_a.py'),
+        ]
+        for name, command in cases:
+            with self.subTest(name):
+                records = [prompt(), self.edit('lib/a.py'), result(), tool('Bash', 't2', command=command), result('t2')]
+                self.assertEqual(self.ran_tests(transcript_path=self.transcript(*records)), {'tests/test_a.py'})
+
     def test_project_toml_command_and_map_win(self):
         self.write('.agents/project.toml', '[tests]\ncommand = "sh {files}"\n'
                                            '[tests.map]\n"src/**/*.txt" = ["checks/{stem}.sh"]\n')

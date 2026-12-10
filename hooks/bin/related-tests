@@ -31,9 +31,12 @@ task notifications do not start a new turn there; files changed only through she
 seen. Without a readable transcript every changed file counts.
 
 With related tests, the Stop is blocked once ({"decision": "deny", "reason": ...}) with the commands to
-run, and the snapshot is used up; the agent runs them and fixes any failure in its own turn. No
-changes, no related tests or a hook already sending the agent back (stop_hook_active) let the turn end
-silently.
+run, and the snapshot is used up; the agent runs them and fixes any failure in its own turn. A test
+the turn already ran after its last file edit counts as run and is left out: a shell command (Claude
+Bash, Codex exec) that calls a test runner (RUNNER) and has the test's path or file name as one of its
+words. Naming the test in any other command (git add, cat, a patch) does not count, and edits made only
+through shell commands do not reset it. No changes, no related tests left to run or a hook already
+sending the agent back (stop_hook_active) let the turn end silently.
 
 Mapping: a repo file `.agents/project.toml` wins when it has a [tests] table:
     [tests]
@@ -70,6 +73,9 @@ TEST_NAME = re.compile(r'(_spec|_test)\.rb$|^test_.*\.py$|_test\.py$|\.(test|spe
 JS_EXT = re.compile(r'\.[cm]?[jt]sx?$')
 EDIT_TOOLS = ('Edit', 'Write', 'MultiEdit', 'NotebookEdit')
 PATCH_TARGET = re.compile(r'^\*\*\* (?:Add File|Update File|Move to): (.+)$', re.M)
+# A shell command that runs tests: only such a command can count a related test as already run.
+RUNNER = re.compile(r'\b(?:rspec|rails\s+test|ruby\s+-Itest|vitest|jest|node\s+--test|pytest|unittest'
+                    r'|(?:npm|yarn|pnpm|bun)\s+(?:run\s+)?test)\b')
 # The tool result of a background agent or workflow launch starts with one of these.
 BACKGROUND_LAUNCH = ('Async agent launched', 'Workflow launched in background', 'Remote agent launched')
 LAUNCH_ID = re.compile(r'(?:agentId|Task ID): *([\w-]+)')  # the task id a launch result names
@@ -248,6 +254,17 @@ def strings(value):
     return []
 
 
+def shell_commands_run(record):
+    """The text of each shell command one transcript record ran (Claude Bash, Codex exec)."""
+    content = (record.get('message') or {}).get('content')
+    for block in content if isinstance(content, list) else []:  # Claude
+        if isinstance(block, dict) and block.get('type') == 'tool_use' and block.get('name') == 'Bash':
+            yield str((block.get('input') or {}).get('command') or '')
+    payload = record.get('payload')
+    if isinstance(payload, dict) and payload.get('type') == 'function_call':  # Codex
+        yield ' '.join(strings(payload.get('arguments') or ''))
+
+
 def record_edits(record):
     """Paths one transcript record edited, as written in the tool call."""
     content = (record.get('message') or {}).get('content')
@@ -371,14 +388,14 @@ def turn_state(record):
 
 
 def read_turn(transcript_path, cwd, start=None):
-    """(edits, pending) for the current turn: the resolved paths it edited (None when there is no
-    transcript to read) and the ids of background agents or workflows it launched that have not
-    reported back yet (see still_running). With `start`, a byte offset, the turn is everything after it. Otherwise it
+    """(edits, pending, ran) for the current turn: the resolved paths it edited (None when there is no
+    transcript to read), the ids of background agents or workflows it launched that have not
+    reported back yet (see still_running), and the shell commands it ran after its last edit tool call. With `start`, a byte offset, the turn is everything after it. Otherwise it
     begins at the last user prompt; a prompt queued while the turn runs (straight after a tool call or
     result) does not start a new turn, so the turn's earlier edits stay."""
     if not transcript_path:
-        return None, set()
-    edits, launched, finished, state = set(), {}, set(), None
+        return None, set(), []
+    edits, launched, finished, state, ran = set(), {}, set(), None, []
     try:
         with open(transcript_path, 'rb') as handle:
             if start and start <= os.fstat(handle.fileno()).st_size:
@@ -395,16 +412,21 @@ def read_turn(transcript_path, cwd, start=None):
                     continue
                 if is_user_prompt(record):
                     if start is None and state in (None, 'ended'):
-                        edits, launched = set(), {}
+                        edits, launched, ran = set(), {}, []
                     state = 'prompt'
                     continue
-                edits.update((Path(cwd) / path).resolve() for path in record_edits(record) if path)
+                edited = [(Path(cwd) / path).resolve() for path in record_edits(record) if path]
+                if edited:
+                    edits.update(edited)
+                    ran = []  # a test run before this edit does not cover it, nor the edit's own patch text
+                else:
+                    ran.extend(command for command in shell_commands_run(record) if RUNNER.search(command))
                 launched.update(dict.fromkeys(background_launches(record), record_time(record)))
                 finished.update(finished_tasks(record))
                 state = turn_state(record) or state
     except OSError:
-        return None, set()
-    return edits, still_running(launched, finished)
+        return None, set(), []
+    return edits, still_running(launched, finished), ran
 
 
 def glob_regex(pattern):
@@ -548,7 +570,7 @@ def verdict(event):
     transcript = event.get('transcript_path')
     # A snapshot past the transcript's end belongs to an earlier or truncated transcript: not this turn's.
     snap = data if data and data.get('offset', 0) <= transcript_size(transcript) else None
-    edits, pending = read_turn(transcript, cwd, snap.get('offset', 0) if snap else None)
+    edits, pending, ran = read_turn(transcript, cwd, snap.get('offset', 0) if snap else None)
     if pending:
         return None  # a background agent or workflow is still part of this turn; a later Stop covers it
     changed = snapshot_changes(root, snap, edits) if snap else None
@@ -558,15 +580,25 @@ def verdict(event):
             changed = [path for path in changed if (root / path).resolve() in edits]
     if file:
         file.unlink(missing_ok=True)  # the turn is done; the next prompt takes a new snapshot
-    return reminder(root, changed)
+    return reminder(root, changed, ran)
 
 
-def reminder(root, changed):
-    """The deny verdict naming the commands that run the changed files' related tests, or None."""
+def names_test(command, test):
+    """True when one word of the command is the test's path (as written or absolute) or its file name;
+    a pytest node id (path::name) counts as its path."""
+    name = Path(test).name
+    return any(word in (test, name) or word.endswith('/' + test)
+               for word in (part.split('::')[0] for part in re.split(r'[\s\'"=;&|()]+', command)))
+
+
+def reminder(root, changed, ran=()):
+    """The deny verdict naming the commands that run the changed files' related tests the turn has not
+    already run after its last edit, or None."""
     if not changed:
         return None
     config = load_config(root)
-    tests = related_tests(root, changed, config)
+    tests = [test for test in related_tests(root, changed, config)
+             if not any(names_test(command, test) for command in ran)]
     if not tests:
         return None
     if config.get('command'):

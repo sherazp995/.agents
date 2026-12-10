@@ -5,7 +5,7 @@ description: Frontend design and review checklist for Rails + Hotwire/Stimulus, 
 
 # Frontend engineering
 
-Apply the ViewComponent, frontend, forms/Turbo and security rules in `~/.agents/AGENTS-RULES.md` (rules 13-29, 38-40). The project's own `CLAUDE.md`/`AGENTS.md` wins. For iOS or Android UI also load `mobile-design`.
+Apply the ViewComponent, frontend and forms/Turbo rules in `~/.agents/AGENTS-RULES.md` (rules 15, 19, 20, 38, 40, 61); Codex also applies `~/.agents/AGENTS-CODEX.md` (rules 13-14, 16-18, 21-29, 39). The project's own `CLAUDE.md`/`AGENTS.md` wins. For iOS or Android UI also load `mobile-design`.
 
 ## Defaults
 
@@ -17,9 +17,6 @@ Apply the ViewComponent, frontend, forms/Turbo and security rules in `~/.agents/
 
 ## Reject on sight
 
-- `<div onclick>`: use `<button>`.
-- `dangerouslySetInnerHTML`, `raw` or `html_safe` on user data.
-- A Stimulus controller wired to two events that call each other (it double-fires).
 - A JSON `fetch` to a Rails endpoint where `form_with` + `turbo_stream` fits.
 - An analytics call in a Stimulus `connect()` without a guard value (fires on every frame swap).
 - Hardcoded locales such as `toLocaleDateString('en-US')`; pass `undefined`.

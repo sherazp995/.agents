@@ -111,3 +111,4 @@ Follow-up ticket suggestions:
 ## Log
 
 - <date>: plan written.
+- <date>: Plan review (<other model>): <verdict>, <what was taken>.

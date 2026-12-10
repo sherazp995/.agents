@@ -43,7 +43,7 @@ jobs:
 
       - name: Workflow script tests
         # Explicit globs: some Node versions cannot run `node --test <folder>`.
-        run: node --test 'skills/workflow-runner/tests/*.test.mjs' 'skills/doing-substantial-work/tests/*.test.mjs'
+        run: node --test 'skills/workflow-runner/tests/*.test.mjs'
 
       - name: work-council tests and skill lint
         working-directory: skills/work-council

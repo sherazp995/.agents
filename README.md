@@ -141,9 +141,9 @@ agent stops or is blocked unexpectedly, one of these is usually why.
 | `git-guard` | before a shell command | enforces rules 43, 48 and 54: git run inside the repo (`cd`, not `git -C`), one-line commit messages, one unpushed commit per branch; a denial says what to run instead |
 | `no-remote-writes` | before a tool call | in an autonomous run only, blocks remote writes (`git push`, `gh` writes and the like); other sessions pass untouched |
 | `spec-guard` | after a test edit | delivers the `writing-specs` skill once and reports breaks a script can find |
-| `plan-guard` | after a plan file edit, or a shell command that changed one | delivers `writing-plans` once per session and the planning steps per plan file; lists missing sections, and for a plan waiting for the user, missing steps (follow-ups, Log with the context-free review, archify diagram, rethink sections) |
+| `plan-guard` | after a plan file edit, or a shell command that changed one | delivers `writing-plans` once per session and the planning steps per plan file; lists missing sections, and for a plan waiting for the user, missing steps (follow-ups, Log, archify diagram, rethink sections) |
 | `related-tests` | at stop | reminds the agent once to run the tests for files changed this turn; runs nothing itself |
-| `done-check` | at stop, when a task says it is done | makes the agent run a fresh checker for completion, correctness, rules 59 and 60, and saved memories, ending with `DONE-CHECK: PASS` or `OPEN`; before a PASS it runs the `storage-cleanup` skill's end-of-task mode and puts its one line above the last line, and OPEN skips it |
+| `done-check` | at stop, when a task says it is done | has a fresh checker (the agent itself when only prose changed) check once for completion, correctness, rules 59 and 60, and saved memories, ending with `DONE-CHECK: PASS` or `OPEN`; before a PASS it runs the `storage-cleanup` skill's end-of-task mode and puts its one line above the last line, and OPEN skips it |
 | `workstream-context`, `workstream-check` | start and stop | show and update shared workstreams |
 | `worktree-cleanup` | at stop, when the session created a worktree | asks once to remove each worktree it created that is clean, holds no ignored file a build cannot recreate, and whose commit is on the remote after `git fetch --prune`; the branch stays. It also points the agent to the `storage-cleanup` skill to delete its own temp files |
 
@@ -191,7 +191,7 @@ stay in Time Machine backups; the rebuildable `chats/` index does not.
 
 None of these is needed for the rules, skills and hooks to work.
 
-- **Third-party skills:** `brag`, `brag-slim` and `archify` are git-ignored, so
+- **Third-party skills:** `brag`, `brag-slim`, `archify` and `hallmark` are git-ignored, so
   a fresh clone lacks them; `check.py` skips a missing one. `AGENTS.md` ("Third-party skills") says where each comes
   from and how to install it.
 - **Relay:** a daemon that lets you message your local Claude Code sessions from

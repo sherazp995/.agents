@@ -35,10 +35,12 @@ export function slackThreadReplies(botToken: string): FetchThreadReplies {
   }
 }
 
-/** The messages before `beforeTs` (the first one the worker gets anyway), newest kept when trimmed, without extension token or profile words; null when there are none. */
+/** The messages before `beforeTs` (the first one the worker gets anyway), newest kept when trimmed with a first line saying how many were left out, without extension token or profile words; null when there are none. */
 export function renderThreadHistory(messages: readonly ThreadMessage[], beforeTs: string | null): string | null {
   const earlier = messages.filter((message) => beforeTs === null || Number(message.ts) < Number(beforeTs))
   const lines = earlier.slice(-MAX_MESSAGES).map((message) => `- ${message.bot ? 'relay (you)' : (message.user ?? 'someone')}: ${withoutExtensionLines(message.text)}`)
   while (lines.length > 1 && lines.join('\n').length > MAX_CHARS) lines.shift()
+  const left = earlier.length - lines.length
+  if (left > 0) lines.unshift(`(${left} earlier message${left === 1 ? '' : 's'} in this thread not shown)`)
   return lines.length === 0 ? null : lines.join('\n')
 }

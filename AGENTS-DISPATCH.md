@@ -44,10 +44,6 @@ These are built into Claude Code. In Codex, do the same work directly or with a 
 
 ## How to Apply
 
-**Detect stack from repo, not memory.** `Gemfile` / `*.rb` → `rails-engineering`. `Cargo.toml` / `*.rs` → `rust-engineering`. `package.json` with React/Next, or Stimulus controllers → `frontend-engineering`. Service-shaped repos → `backend-engineering`. Pipelines and infrastructure → `devops-sre`.
-
 **Parallel work:** a build split into parallel parts follows `doing-substantial-work` step 3; each part is a general-purpose subagent told which stack skill to load.
 
 **Code review:** use the `general-review` skill (rule 44). It always spawns a fresh lead agent to do the review, so the reviewer never wrote or discussed the change; the invoking session only coordinates.
-
-**If unsure which skill applies,** load both. Don't ask the user to triage routing.

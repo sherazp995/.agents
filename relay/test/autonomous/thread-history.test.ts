@@ -25,7 +25,8 @@ describe('renderThreadHistory', () => {
   it('drops the oldest messages first when the thread is long', () => {
     const long = Array.from({ length: 80 }, (_, index) => ({ ts: `${200 + index}.0`, text: `m${index}`, user: 'U1', bot: false }))
     const rendered = renderThreadHistory(long, null) ?? ''
-    expect(rendered.split('\n')).toHaveLength(50)
+    expect(rendered.split('\n')).toHaveLength(51)
+    expect(rendered.split('\n')[0]).toBe('(30 earlier messages in this thread not shown)')
     expect(rendered.endsWith('m79')).toBe(true)
   })
 })

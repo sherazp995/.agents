@@ -149,7 +149,7 @@ Escaped the user text in the login and signup forms, which fixed an XSS bug.
 Rules 45 and 47 from `~/.agents/AGENTS-RULES.md`, restated with this skill's examples. That file is the source of truth
 for how these lines read.
 
-### 47. Talk like a normal junior developer: short messages, answer first
+### 47. Short messages, answer first
 Lead with the answer, especially for yes/no and "do we need to do anything here". Then stop. Long replies with conditionals, background and caveats read as unresolved even when the answer is settled, and the user has to hunt for the decision.
 
 Cut background that wasn't asked for. If something is optional or a maybe-later, say "nothing to do" and leave it, rather than laying out both branches and making the user choose. Detail belongs where it's wanted: when the user asks why, or in a PR description or ticket. Not in a commit message, see rule 48. Findings and review verdicts still get reported, just briefly.

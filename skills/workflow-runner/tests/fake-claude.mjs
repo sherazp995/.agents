@@ -14,6 +14,10 @@ const reply = (fields) => process.stdout.write(JSON.stringify({ is_error: false,
 if (prompt.includes('FAIL_EXIT')) process.exit(1)
 if (prompt.includes('FAIL_ERROR')) { process.stdout.write(JSON.stringify({ is_error: true, result: 'Not logged in' })); process.exit(0) }
 if (prompt.includes('WRITE_FILE')) writeFileSync('made-by-agent.txt', 'x\n')
+if (prompt.includes('USAGE')) {
+  reply({ result: 'counted', total_cost_usd: 0.0125, usage: { input_tokens: 10, cache_creation_input_tokens: 200, cache_read_input_tokens: 3000, output_tokens: 40 } })
+  process.exit(0)
+}
 if (prompt.includes('IGNORE_TERM')) {
   process.on('SIGTERM', () => {})
   setInterval(() => {}, 1000)

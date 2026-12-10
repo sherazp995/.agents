@@ -44,7 +44,7 @@ class PlanGuardTests(unittest.TestCase):
         path.write_text(text)
         return self.guard(tool, {'file_path': str(path), 'content': text})
 
-    def ready_plan(self, diagram=True, log='- 2026-11-04: context-free plan review; findings taken.', advisor=None):
+    def ready_plan(self, diagram=True, log='- 2026-11-04: Plan review (codex): changes needed, two findings taken.', advisor=None):
         head = ['# CI-1: admins see the average', '', '- Status: Waiting for approval']
         if advisor:
             head.append(f'- Advisor status: {advisor}')
@@ -115,10 +115,15 @@ class PlanGuardTests(unittest.TestCase):
         self.assertIn('no "## Log" section', reason)
         self.assertIn('archify diagram', reason)
 
-    def test_a_log_without_the_context_free_review_is_refused(self):
+    def test_a_log_without_the_other_models_plan_review_is_refused(self):
         self.archify.mkdir()
         reason = self.write(self.ready_plan(log='- 2026-11-04: plan written.'))['reason']
-        self.assertIn('context-free plan review', reason)
+        self.assertIn('plan review by the other model', reason)
+
+    def test_an_unavailable_plan_review_is_accepted_when_logged(self):
+        self.archify.mkdir()
+        result = self.write(self.ready_plan(log='- 2026-11-04: Plan review: unavailable (usage limit on every login).'))
+        self.assertNotIn('decision', result)
 
     def test_a_diagram_link_to_a_missing_file_is_refused(self):
         self.archify.mkdir()
@@ -136,13 +141,22 @@ class PlanGuardTests(unittest.TestCase):
 
     def test_a_shell_edit_checks_recently_changed_plans_once_per_version(self):
         self.archify.mkdir()
-        (self.plans / 'scripted.md').write_text(plan(status='Waiting for approval'))
+        path = self.plans / 'scripted.md'
+        path.write_text(plan())
+        self.guard('Write', {'file_path': str(path), 'content': plan()})  # this session's plan
+        path.write_text(plan(status='Waiting for approval'))  # then a script edits it without naming it
 
         first = self.guard('Bash', {'command': 'python3 edit.py'})
         second = self.guard('Bash', {'command': 'ls'})
 
         self.assertIn('no "## Log" section', first['reason'])
         self.assertEqual(second, {})
+
+    def test_a_shell_command_leaves_another_sessions_plan_alone_unless_it_names_it(self):
+        (self.plans / 'theirs.md').write_text(plan(status=None))
+
+        self.assertEqual(self.guard('Bash', {'command': 'ls'}), {})
+        self.assertIn('no "Status:" line', self.guard('Bash', {'command': 'python3 fix.py theirs.md'})['reason'])
 
 
 if __name__ == '__main__':

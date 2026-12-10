@@ -91,4 +91,4 @@ STEPS
    - Remove every worktree you made with `cd {REPO} && git worktree remove --force <path>`.
    - Run `dropdb -U postgres --if-exists cohabit_test{TEST_ENV_NUMBER}`.
 
-FINAL MESSAGE: include runner, run ID, ledger and proof paths. Use the format in style.md for MODE={MODE}. Put a source tag on each item: (Codex / thermonuclear / simplicity / architecture). Under 900 words (600 in recheck mode).
+FINAL MESSAGE: include runner, run ID, ledger and proof paths. Use the format in style.md for MODE={MODE}. Put a source tag on each item: (Codex / thermonuclear / simplicity / architecture). Keep it to what the coordinator relays: each finding with its proof path, no restated method.

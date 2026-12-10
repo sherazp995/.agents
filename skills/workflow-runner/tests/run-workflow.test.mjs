@@ -12,7 +12,6 @@ const fakeClaude = here('./fake-claude.mjs')
 const runner = here('../run-workflow.mjs')
 const councilScript = here('../../llm-council/council-workflow.js')
 const secondOpinionScript = here('../second-opinion.js')
-const buildScript = here('../../doing-substantial-work/build-workflow.js')
 
 process.env.WORKFLOW_RUNNER_CLAUDE = fakeClaude
 const { allowedScript, createRuntime, loadScript } = await import(runner)
@@ -54,6 +53,12 @@ test('a default agent runs in auto mode and returns its text', async (t) => {
   assert.equal(flag(call, '--permission-mode'), 'auto')
   assert.equal(flag(call, '--effort'), 'low')
   assert.equal(call.args.includes('--agent'), false)
+})
+
+test('a finished agent logs its tokens by billing class and its cost', async (t) => {
+  const { rt, logs } = setup(t)
+  assert.equal(await rt.agent('USAGE'), 'counted')
+  assert.ok(logs.some((l) => l.endsWith(': done (in 10, cache write 200, cache read 3000, out 40, $0.0125)')))
 })
 
 test('a failed or erroring agent returns null', async (t) => {
@@ -131,7 +136,6 @@ test('a symlink to an approved workflow resolves to the approved file itself, ot
   const alias = join(dir, 'alias.js')
   symlinkSync(councilScript, alias)
   assert.equal(allowedScript(alias), realpathSync(councilScript))
-  assert.equal(allowedScript(buildScript), realpathSync(buildScript))
   assert.equal(allowedScript(join(dir, 'a.txt')), null)
   assert.equal(allowedScript(join(dir, 'missing.js')), null)
 })

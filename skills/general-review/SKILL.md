@@ -70,7 +70,7 @@ The lead starts the Codex review as soon as it has read the frozen scope (end of
 
 ### Review tiers
 
-A standalone review request always runs at the normal tier. When an authorized implementation task self-reviews (rule 44, for example the doing-substantial-work build workflow), the caller picks a tier from the change and passes it as `TIER`:
+A standalone review request always runs at the normal tier. When an authorized implementation task self-reviews (rule 44, for example a doing-substantial-work build), the caller picks a tier from the change and passes it as `TIER`:
 
 | Tier | When | Lenses | Rounds |
 | --- | --- | --- | --- |

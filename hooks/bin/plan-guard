@@ -10,10 +10,11 @@ a Markdown file in a plan folder: ~/.agents/tmp/plans/, or a client's own plans/
   * checks the whole plan, not just the edit, for the title, the Status: line and the required
     sections in order, and reports what is missing (answer: {"decision": "deny", "reason": ...});
   * once the plan says it is ready to show (Status: Waiting for ...), also checks that the planning
-    steps left their marks: the follow-up list, the Log with the context-free plan review, the
-    archify diagram when archify is installed, and rethink's sections when it ran.
-A shell command can edit a plan without naming it (a script), so after a shell tool every plan file
-in ~/.agents/tmp/plans/ changed in the last RECENT seconds is checked, once per saved version.
+    steps left their marks: the follow-up list, the Log with the other model's plan review, the archify diagram when archify is
+    installed, and rethink's sections when it ran.
+A shell command can edit a plan without naming it (a script), so after a shell tool each plan file in
+~/.agents/tmp/plans/ changed in the last RECENT seconds is checked, once per saved version, when this
+session wrote it before or the command names it: another session's plan is that session's business.
 Judgment (plain wording, what the charts show, step quality) stays with the skill.
 """
 import json
@@ -44,7 +45,9 @@ out-of-scope items go to "Follow-up ticket suggestions:"; straightforward choice
 3. ## Review pre-check with the sibling sweep and its search evidence.
 4. rethink with the other model when the plan hits its Risk list or the user asks; on a usage \
 limit, rerun on every login in `agents-hub account list` before calling it unavailable.
-5. A context-free plan review by a fresh agent, recorded in ## Log.
+5. A read-only plan review by the other model (Codex on a Claude host) through \
+rethink/run-planner.sh, recorded in ## Log as "Plan review (<model>): <verdict>, <what was taken>" \
+or "Plan review: unavailable (<why>)". A rethink plan already has it: its draft opinion.
 6. An archify diagram of today and after, linked under ### Diagram in the Appendix.
 Only then set "Status: Waiting for approval" and show the plan."""
 
@@ -115,8 +118,9 @@ def step_problems(lines, headings):
     log = section(lines, 'Log')
     if log is None:
         problems.append('no "## Log" section')
-    elif not any(re.search(r'context-free', line, re.I) for line in log):
-        problems.append('## Log does not record the context-free plan review (doing-substantial-work step 2)')
+    elif not any(re.search(r'plan review', line, re.I) for line in log) and not any(
+            re.match(r'^-?\s*Advisor status:', line) for line in lines[:15]):
+        problems.append('## Log does not record the plan review by the other model (doing-substantial-work step 2)')
     advisor = next((line for line in lines[:15] if re.match(r'^-?\s*Advisor status:', line)), None)
     if advisor:
         if 'Review pre-check' not in headings:
@@ -133,12 +137,22 @@ def step_problems(lines, headings):
     return problems
 
 
+def marker_file(session_id):
+    return SEEN / re.sub(r'[^A-Za-z0-9_.-]', '_', str(session_id))
+
+
+def known(session_id):
+    """The keys this session has already seen (see remember), without recording anything."""
+    marker = marker_file(session_id) if session_id else None
+    return set(marker.read_text().splitlines()) if marker and marker.exists() else set()
+
+
 def remember(session_id, key):
     """True the first time this session sees key; the session's keys are lines in its marker file."""
     if not session_id:
         return True
     SEEN.mkdir(parents=True, exist_ok=True)
-    marker = SEEN / re.sub(r'[^A-Za-z0-9_.-]', '_', str(session_id))
+    marker = marker_file(session_id)
     if not marker.exists():
         week_ago = time.time() - 7 * 86400
         for old in SEEN.iterdir():  # one marker per session; old sessions are done
@@ -159,10 +173,12 @@ def plans_in(event):
     plans = {}
     if event.get('tool') in SHELL_TOOLS:
         cutoff = time.time() - RECENT
+        command, seen = str(data.get('command') or ''), known(event.get('session_id'))
         for folder in PLAN_FOLDERS:
             for full in sorted(folder.glob('*.md')) if folder.is_dir() else []:
                 mtime = full.stat().st_mtime
-                if mtime >= cutoff and remember(event.get('session_id'), f'version {full} {mtime}'):
+                mine = f'plan {full.resolve()}' in seen or full.name in command
+                if mine and mtime >= cutoff and remember(event.get('session_id'), f'version {full} {mtime}'):
                     plans[str(full)] = full.read_text(errors='replace')
         return plans
     for path in edited_paths(data):

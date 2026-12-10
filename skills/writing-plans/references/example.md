@@ -111,3 +111,4 @@ Follow-up ticket suggestions:
 ## Log
 
 - 2026-10-29: plan written.
+- 2026-10-29: Plan review (codex): changes needed, the missing low-score filter step taken.

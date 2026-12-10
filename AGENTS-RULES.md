@@ -1,100 +1,15 @@
 # Development Rules — Details
 
-All numbered rules referenced in [`AGENTS.md`](AGENTS.md).
-
-## Ruby / Rails
-
-### 1. Follow Ruby naming conventions
-Use `snake_case` for methods/variables, `CamelCase` for classes/modules, `SCREAMING_SNAKE_CASE` only for true constants.
-
-**Don't:** `MAX_BATCH_SIZE = ENV.fetch('BATCH_SIZE', 100).to_i` (config, not const) | **Do:** `def max_batch_size; ENV.fetch('BATCH_SIZE', 100).to_i; end`
-
-### 2. Prefer composition over inheritance
-Use modules/concerns. Keep inheritance chains shallow (max 2–3 levels).
-
-**Don't:** `class Admin < Reporter < Exporter < Base; end` | **Do:** `class Admin; include Exportable; include Auditable; end`
-
-### 3. Keep controllers thin
-Controllers: params → service/model → respond. Business logic in models, services, or form objects.
-
-### 4. Use strong parameters
-Never `params.permit!`. Always explicitly whitelist.
-
-**Don't:** `def user_params; params.require(:user).permit!; end` | **Do:** `params.require(:user).permit(:name, :email, ...)`
-
-### 5. Avoid N+1 queries
-Use `includes`, `preload`, or `eager_load` for accessed associations.
-
-**Don't:** `Post.all.each { |p| puts p.author.name }` | **Do:** `Post.includes(:author).each { |p| puts p.author.name }`
-
-### 6. Use scopes and query objects
-Prefer named scopes over raw `where` chains.
-
-**Don't:** `User.where(active: true).where('created_at > ?', 30.days.ago)` | **Do:** `scope :active, -> { where(active: true) }`
-
-### 7. Validate at the model level
-Models are the last line of defense.
-
-**Do:** `validates :email, presence: true, uniqueness: true`
-
-### 8. Use `frozen_string_literal: true`
-Add the magic comment to every Ruby file.
-
-**Do:** `# frozen_string_literal: true` at the top of each file.
-
-### 9. Prefer `find_by` over `where(...).first`
-More readable, returns single record or `nil`.
-
-**Don't:** `User.where(email: e).first` | **Do:** `User.find_by(email: e)`
-
-### 10. Don't `rescue Exception`
-Rescue `StandardError` or specific error classes. `Exception` catches `SignalException`, `SystemExit`, etc.
-
-**Don't:** `rescue Exception => e` | **Do:** `rescue Net::HTTPError, Timeout::Error => e`
-
-### 11. Use `present?` / `blank?` idiomatically
-Don't chain `present?` on booleans; use direct checks.
-
-**Don't:** `return if admin.present?` (admin is boolean) | **Do:** `return if admin`
-
-### 12. Keep migrations reversible
-Use `change` over `up`/`down` when possible. Implement both halves if needed.
-
-**Don't:** `def up; execute "UPDATE ..."; end` (no down) | **Do:** `def change; add_column :users, :status, :string, default: 'active'; end`
+The numbered rules both Claude and Codex follow: house conventions and facts about this setup. General coding practice that Claude already follows lives in [`AGENTS-CODEX.md`](AGENTS-CODEX.md), which only Codex reads. Numbers are kept stable across both files.
 
 ## ViewComponent
-
-### 13. Never use `raw` or `html_safe`
-Use slots, partials, and `tag.*` helpers. HTML-as-strings is brittle and an XSS vector.
-
-**Don't:** `<%= raw "<span class='badge'>#{user.name}</span>" %>` | **Do:** `<%= tag.span(user.name, class: 'badge') %>`
-
-### 14. Use polymorphic slots for multi-content components
-Use `renders_one` / `renders_many` with `types:`. Don't manually instantiate and call `render_in`.
-
-**Do:** `renders_many :items, types: { text: TextItemComponent, link: LinkItemComponent }`
 
 ### 15. No constants for controller names
 Use a private method that returns the string.
 
 **Don't:** `CONTROLLER_NAME = 'components--dropdowns--select-list'` | **Do:** `private def controller_name; 'components--dropdowns--select-list'; end`
 
-### 16. Clear, use-case-driven naming
-Method names describe *why* they exist, not just *what* they return.
-
-**Don't:** `inline?` | **Do:** `within_filters?`
-
 ## Frontend / JavaScript
-
-### 17. No double-wiring of Stimulus actions
-If A internally calls B, don't wire both to the same event. B will execute twice.
-
-**Don't:** `data-action="input->filter#apply input->filter#refresh"` with `apply() { this.refresh() }` | **Do:** Wire only `apply`; let it call `refresh` internally.
-
-### 18. Scope DOM queries
-Don't use broad selectors like `[aria-expanded="true"]`. Scope to component targets.
-
-**Don't:** `document.querySelectorAll('[aria-expanded="true"]')` | **Do:** `this.triggerTargets.filter(t => t.getAttribute('aria-expanded') === 'true')`
 
 ### 19. Always return a visible display value
 Never return `null` or empty string for displayed text. Truncate instead.
@@ -106,59 +21,10 @@ Use `undefined` to respect browser locale, or the app's locale config.
 
 **Don't:** `new Date().toLocaleDateString('en-US')` | **Do:** `new Date().toLocaleDateString(undefined)`
 
-### 21. Use `const` by default
-Only `let` when reassignment is needed. Never `var`.
+### 61. Every UI or UX change goes through Hallmark
+Any change to what a user sees or does (layout, styling, components, copy on screen, flows) loads the `hallmark` skill by name, so it applies to existing pages too. Before handing back, run `/hallmark audit <changed paths>` and `node ~/.agents/skills/hallmark/scripts/sloplint.mjs <changed files>` (add `--render` when Chrome and puppeteer-core are available); fix every `FAIL`, and fix or waive every `REFLEX` with a reason. Use `/hallmark redesign` only when the user asks for a redesign. In a project with its own design principles (InSitu: `~/Documents/insitu/design/simon-design-principles.md`), those win where they conflict with Hallmark.
 
-**Don't:** `let result = fn()` (never reassigned) | **Do:** `const result = fn()`
-
-### 22. Prefer early returns
-Avoid deep nesting with guard clauses.
-
-**Don't:**
-```js
-if (user) { if (user.active) { if (user.sub) { work() } } }
-```
-**Do:**
-```js
-if (!user?.active) return; if (!user.sub) return; work()
-```
-
-### 23. No `console.log` in production code
-Remove debug statements before committing.
-
-**Don't:** `console.log('got', data)` in committed code | **Do:** Remove it or route through a logger.
-
-### 24. Use semantic HTML
-Prefer `<button>` over `<div onclick>`. Use proper ARIA and keyboard navigation.
-
-**Don't:** `<div class="btn" onclick="submit()">Save</div>` | **Do:** `<button type="button" data-action="click->form#submit">Save</button>`
-
-### 25. CSS: utility-first with Tailwind
-Prefer utility classes. Keep custom CSS for complex animations or reusable patterns only.
-
-**Don't:** One-off `.card-wrapper { padding: 16px; }` | **Do:** `class="tw-p-4 tw-rounded-lg"`
-
-## Security
-
-### 26. Never commit secrets
-No API keys, passwords, tokens, or credentials in code. Use env vars or Rails credentials.
-
-**Don't:** `STRIPE_KEY = 'sk_live_...'` | **Do:** `Rails.application.credentials.stripe[:secret_key]`
-
-### 27. Sanitize user input
-Escape user-provided content in views. Use Rails' built-in escaping (`<%= %>`). Never bypass with `raw`/`html_safe` on user data.
-
-**Don't:** `<%= raw @comment.body %>` | **Do:** `<%= @comment.body %>`
-
-### 28. Use parameterized queries
-Never interpolate user input into SQL. Use ActiveRecord methods or parameterized `where`.
-
-**Don't:** `User.where("name = '#{params[:name]}'")` | **Do:** `User.where(name: params[:name])`
-
-### 29. Validate file uploads
-Check content type, size, and filename. Don't trust client MIME types alone.
-
-**Do:** `validates :avatar, content_type: { in: %w[image/png image/jpeg] }, size: { less_than: 5.megabytes }`
+**Don't:** Ship a restyled settings page after only a browser check | **Do:** Audit the changed files with Hallmark, fix its findings, then check in the browser.
 
 ## Testing
 
@@ -167,20 +33,10 @@ The rules live in the `writing-specs` skill (`~/.agents/skills/writing-specs/SKI
 
 ## General
 
-### 35. Clean up the dead code your change leaves
-Remove the files, partials, methods, imports and variables your change made unused. Dead code that was already there: mention it in the report and delete it only when the user asks or the task is a cleanup (rule 55).
-
-**Don't:** Leave the old helper behind after replacing its only caller | **Do:** `grep -r 'old_helper'`; if zero hits outside its definition, delete it with the change that orphaned it.
-
 ### 36. Don't leave TODO/FIXME without tickets
 If you must leave a TODO, reference a ticket number. Otherwise fix it now.
 
 **Don't:** `# TODO: fix this later` | **Do:** `# TODO(SCO-1234): paginate once result set exceeds 10k`
-
-### 37. Prefer explicit over clever
-Write code a new team member understands without context. Avoid metaprogramming unless it truly simplifies.
-
-**Don't:** `%i[...].each { |attr| define_method("formatted_#{attr}") { ... } }` | **Do:** Write each method explicitly.
 
 ### 55. Change only what the request needs, as simply as possible
 Every changed line traces to the request or the approved plan. Write the minimum code that solves it: no features, options or configurability nobody asked for, no abstraction for a single use, no error handling for cases that cannot happen. Match the surrounding style. Do not reformat, rename or refactor neighbouring code that works. If unrelated code looks wrong, mention it instead of changing it. When the task cannot be done without an adjacent fix (broken setup, a bug that blocks the test), make it and name it in the report.
@@ -231,9 +87,6 @@ For any mutation, use Rails form via Turbo (`<form_with>` in `<turbo_frame_tag>`
 
 Avoid reinventing form encoding, CSRF setup, error toasting, and DOM swap code that Turbo gives you for free.
 
-### 39. One form, multiple submit buttons — don't split into N forms
-Use one `<form>` with two `type="submit"` buttons differentiated by `name=...`. Two separate forms orphan inputs and break layout.
-
 ### 40. Gate `connect()`-time analytics behind a Stimulus value when the frame is replaced
 `connect()` fires on every Turbo swap. If it reports an impression, gate it on a Boolean value from the server — otherwise original → follow-up → success fires three "seen" events for one actual impression.
 
@@ -256,7 +109,7 @@ Full integration runs happen once per phase in a dedicated task, not in every in
 ### 43. Run git from inside the repo, never with `git -C <path>`
 `cd` into the repo once, then run git there. (The `git-guard` hook enforces this in Claude Code and Codex: it denies `git -C` with the same command rewritten as `cd <dir> && git ...`, so the agent reruns it without asking the user.)
 
-Never put a multi-line script with quotes (Python or Ruby with triple quotes) in a Bash heredoc: the Bash safety hook refuses it as unparseable. The same goes for plain text with an apostrophe or quote appended through a heredoc (`cat >> file`). Use the Edit tool for text replacements and appends, or write the script to `/tmp` with Write and run the file.
+Never put a multi-line script with quotes (Python or Ruby with triple quotes) in a Bash heredoc: the Bash safety hook refuses it as unparseable. The same goes for plain text with an apostrophe or quote appended through a heredoc (`cat >> file`). Use the Edit tool for text replacements and appends, or write the script with Write to a scratch folder (the host's scratchpad, else `${TMPDIR:-/tmp}`) and run the file.
 
 The Claude Code Bash tool runs zsh, which never word-splits a variable: `$FILES` holding a file list, or `$R` holding `mise exec --`, reaches the command as one word. Pass lists as a zsh array (`"${F[@]}"`), write the prefix out, or run the line with `bash -c '...'`.
 
@@ -289,7 +142,7 @@ Each bullet carries one point the user can take in at a glance; a point that nee
 **Don't:** "Unified the two evaluation comment modals into one consistent chat-style layout with a title, thread, and composer"
 **Do:** "Unified both evaluation comment modals into one layout"
 
-### 47. Talk like a normal junior developer: short messages, answer first
+### 47. Short messages, answer first
 Lead with the answer (yes/no, "nothing to do"). Long replies read as unresolved even when settled. Detail belongs in PR descriptions or tickets, not chat.
 
 **Don't:** Bury "no action needed" under two paragraphs of conditionals. | **Do:** "No, nothing to do. The fix is verified."
@@ -298,6 +151,6 @@ Lead with the answer (yes/no, "nothing to do"). Long replies read as unresolved 
 One subject line, no body, unless the user asks. The subject is at most 120 characters, a `[feature]` tag included, written literally in `-m '...'`: a message from a shell variable (`-m "$S"`) is refused, since its length cannot be checked. Name the outcome in at most two parts (aim near 100 characters); a list of three or more features, comma or semicolon separated or in parentheses, is what keeps going over. Never add AI or assistant attribution anywhere: commit messages, PR titles or descriptions, code comments or docs (no `Claude-Session:`, no `Co-Authored-By: Claude`, no "Generated with Claude Code"). Attribute to the user. (The `git-guard` hook enforces the commit-message part in Claude Code and Codex.)
 
 ### 57. Sound like a colleague talking, not a report
-Answer a chat question in plain sentences, the way a sharp coworker would in Slack. Match the user's length and tone. Headers, bold and bullet lists are for content that has real structure (a plan, a list of findings), never for a quick answer. No stock openers or closers ("Great question", "Let me know if"), no recap of what they asked. Never claim to be human. The `human-conversation` skill has the details and examples.
+Answer a chat question in plain sentences, the way a sharp coworker would in Slack. Match the user's length and tone. Headers, bold and bullet lists are for content that has real structure (a plan, a list of findings), never for a quick answer. The `human-conversation` skill has the details and examples.
 
 **Don't:** "**Status:** All tasks are complete. **Next steps:** ..." for "is it done?" | **Do:** "Yes, it's done and committed. Only the push is left."

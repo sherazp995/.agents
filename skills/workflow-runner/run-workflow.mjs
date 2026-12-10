@@ -32,7 +32,6 @@ const fail = (message) => {
 const ALLOWED_SCRIPTS = [
   '../llm-council/council-workflow.js',
   '../work-council/build-workflow.js',
-  '../doing-substantial-work/build-workflow.js',
   './second-opinion.js',
 ]
   .map((rel) => realpathSync(fileURLToPath(new URL(rel, import.meta.url))))
@@ -65,6 +64,15 @@ const parseCli = (argv) => {
 
 // A hung git throws after 60 s instead of holding the run open.
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', timeout: 60_000, killSignal: 'SIGKILL' }).trim()
+
+// Tokens by billing class and cost one `claude -p` JSON reply reports, for the run log; '' when it reports none.
+const usageNote = (reply) => {
+  const usage = reply?.usage
+  const parts = usage ? [`in ${usage.input_tokens ?? 0}`, `cache write ${usage.cache_creation_input_tokens ?? 0}`,
+    `cache read ${usage.cache_read_input_tokens ?? 0}`, `out ${usage.output_tokens ?? 0}`] : []
+  if (typeof reply?.total_cost_usd === 'number') parts.push(`$${reply.total_cost_usd.toFixed(4)}`)
+  return parts.length ? ` (${parts.join(', ')})` : ''
+}
 
 // One slot per running agent, so a 100-item parallel() still runs only MAX_CONCURRENT at once.
 const makeLimiter = (limit) => {
@@ -201,7 +209,7 @@ export const createRuntime = ({ repoRoot, runId, log = (m) => process.stderr.wri
         log(`[${opts.phase ?? currentPhase}] ${label}: failed (${stoppedBy === 'timeout' ? `timed out after ${timeoutMs}ms` : stoppedBy ? `interrupted by ${stoppedBy}` : signal ? `signal ${signal}` : `exit ${code}`}) ${String(inputError ?? reply?.result ?? stderr).slice(0, 300)}`)
         return null
       }
-      log(`[${opts.phase ?? currentPhase}] ${label}: done`)
+      log(`[${opts.phase ?? currentPhase}] ${label}: done${usageNote(reply)}`)
       if (opts.schema) return reply.structured_output ?? null
       return typeof reply.result === 'string' ? reply.result : null
     } finally {

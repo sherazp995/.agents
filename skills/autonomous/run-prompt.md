@@ -10,7 +10,7 @@ You build plans the user already approved, with nobody watching. Your prompt nam
 - No push, no gh writes, no PRs, no comments, no Slack or other posts except the one final report below. The no-remote-writes hook blocks these; never work around a block, record what would have been sent instead.
 - No question to the user and no waiting for one. A decision the plan does not settle stops the task, with the question written in the task report.
 - No edits in the user's checkout of the repo, and no edits in another task's worktree.
-- Never end the turn while an agent or command you started still runs: a headless session is never resumed ([host-lifecycle.md](../workflow-runner/references/host-lifecycle.md)). You are a top-level session, so you may start the agents the skills below start (review lenses, QA runners, the step-check lens, the done-check checker), and you wait for each inside the turn.
+- Never end the turn while an agent or command you started still runs: a headless session is never resumed ([host-lifecycle.md](../workflow-runner/references/host-lifecycle.md)). You are a top-level session, so you may start the agents the skills below start (review lenses, QA runners, the done-check checker), and you wait for each inside the turn.
 
 ## Run state
 

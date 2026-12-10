@@ -1,6 +1,6 @@
 # Security hardening
 
-Read the section you need when you reach that code. It extends rules 26 to 29 in `~/.agents/AGENTS-RULES.md` (secrets, escaping, parameterized queries, uploads); the project's own rules win. Adapted from addyosmani/agent-skills (MIT).
+Read the section you need when you reach that code. It goes past the basics (no committed secrets, escaped output, parameterized queries, validated uploads); the project's own rules win. Adapted from addyosmani/agent-skills (MIT).
 
 ## Threat model first
 

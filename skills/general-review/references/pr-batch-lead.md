@@ -86,4 +86,4 @@ STEPS
    - Remove every worktree you made with `cd {REPO} && git worktree remove --force <path>`.
    - Drop only the database you created, using the command from TEST SETUP.
 
-FINAL MESSAGE: include runner, run ID, and the paths of `{WORKDIR}/record.md` and `{WORKDIR}/repro/`. Follow `references/pr-batch-report.md` for MODE={MODE}. Tag each item with its sources (Codex / thermonuclear / simplicity / architecture / diff-only). Keep diff-only findings under SKILL.md section 5's no-over-drop rule. Under 900 words (600 in recheck mode).
+FINAL MESSAGE: include runner, run ID, and the paths of `{WORKDIR}/record.md` and `{WORKDIR}/repro/`. Follow `references/pr-batch-report.md` for MODE={MODE}. Tag each item with its sources (Codex / thermonuclear / simplicity / architecture / diff-only). Keep diff-only findings under SKILL.md section 5's no-over-drop rule. Keep it to what the coordinator relays: each finding with its proof path, no restated method.

@@ -1,4 +1,4 @@
-"""The done-check Stop hook: a finished task is checked once by a fresh checker."""
+"""The done-check Stop hook: a finished task is checked once, by a fresh checker unless only prose changed."""
 from importlib.machinery import SourceFileLoader
 import json
 import os
@@ -92,6 +92,32 @@ class DoneCheckTest(unittest.TestCase):
         for words in ('COMPLETION', 'CORRECTNESS', 'RULES (59 and 60', f'memory show --cwd {self.repo.resolve()}',
                       'add the export button', '`git diff HEAD`', 'DONE-CHECK: PASS'):
             self.assertIn(words, result['reason'])
+
+    def test_a_code_change_gets_a_fresh_checker(self):
+        reason = self.edit_and_claim()['reason']
+        self.assertIn('verify it once with a fresh checker', reason)
+        self.assertIn('start one fresh read-only subagent', reason)
+        self.assertNotIn('so do the check yourself', reason)
+
+    def test_a_prose_only_change_is_checked_by_the_agent_itself(self):
+        (self.repo / 'README.md').write_text('# Export\n')
+        reason = self.stop(prompt(), tool('Write', file_path=str(self.repo / 'README.md')),
+                           said('Done: the README explains the export.'))['reason']
+        self.assertIn('so do the check yourself', reason)
+        self.assertNotIn('fresh read-only subagent', reason)
+
+    def test_a_txt_file_such_as_requirements_gets_a_fresh_checker(self):
+        (self.repo / 'requirements.txt').write_text('requests==2\n')
+        reason = self.stop(prompt(), tool('Write', file_path=str(self.repo / 'requirements.txt')),
+                           said('Done: pinned requests.'))['reason']
+        self.assertIn('fresh read-only subagent', reason)
+
+    def test_prose_plus_one_config_file_still_gets_a_fresh_checker(self):
+        (self.repo / 'README.md').write_text('# Export\n')
+        (self.repo / 'settings.json').write_text('{}\n')
+        reason = self.stop(prompt(), tool('Write', file_path=str(self.repo / 'settings.json')),
+                           said('Done: settings and README updated.'))['reason']
+        self.assertIn('fresh read-only subagent', reason)
 
     def test_a_commit_triggers_the_check_on_that_commit_even_without_a_claim(self):
         (self.repo / 'a.py').write_text('x = 3\n')
@@ -257,6 +283,26 @@ class DoneCheckTest(unittest.TestCase):
         for words in ('autonomous run', 'fix only findings this change introduced', '/runs/r1/report.md',
                       'delete only temp files: keep the run directory /runs/r1 and its deliverables'):
             self.assertIn(words, reason)
+
+    def test_a_commit_an_autonomous_run_recorded_is_not_checked_again(self):
+        (self.repo / 'a.py').write_text('x = 3\n')
+        self.git('commit', '-qam', 'Add export button')
+        head = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=self.repo, capture_output=True, text=True).stdout.strip()
+        run_dir = self.dir / 'run'
+        run_dir.mkdir()
+        (run_dir / 'state.json').write_text(json.dumps({'tasks': {'t1': {'worktree': str(self.repo), 'commit': head}}}))
+        turn = (prompt(), tool('Bash', command='git commit -m "Add export button"'), said('Committed.'))
+        with unittest.mock.patch.dict('os.environ', {'AGENTS_AUTONOMOUS_RUN': str(run_dir)}):
+            self.assertIsNone(self.stop(*turn))
+            (self.repo / 'a.py').write_text('x = 4\n')  # a change after the run's commit is still checked
+            self.assertEqual(self.stop(*turn)['decision'], 'deny')
+
+    def test_the_check_lists_every_prompt_of_the_turn(self):
+        (self.repo / 'a.py').write_text('x = 2\n')
+        reason = self.stop(prompt(), tool('Edit', file_path=str(self.repo / 'a.py')), prompt('also keep the CSV header'),
+                           said('Done.'))['reason']
+        self.assertIn("This turn's prompts, in order:", reason)
+        self.assertNotIn('The latest prompt was', reason)
 
     def test_a_pass_runs_storage_cleanup_first_and_its_line_sits_above_the_done_check_line(self):
         reason = self.edit_and_claim()['reason']

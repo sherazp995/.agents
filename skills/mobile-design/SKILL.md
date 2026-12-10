@@ -171,8 +171,6 @@ Unify business logic, data layer and core features. Diverge where users have pla
 
 ## Checklists
 
-Before starting: platform, framework, navigation, state, storage per data type, offline needs, auth flow, deep link scheme, target devices.
-
 Every screen:
 - [ ] Touch targets at least 44pt / 48dp, primary CTA in the thumb zone
 - [ ] Loading, error with retry, empty and offline states
@@ -180,8 +178,6 @@ Every screen:
 - [ ] Back works, deep link to the screen planned
 
 Before release:
-- [ ] console.log removed, tokens in secure storage, pinning enabled
-- [ ] Lists memoized with stable keys, cleanup on unmount/dispose
 - [ ] Tested in a release build on a low-end real device
 - [ ] Accessibility labels on every interactive element, largest text size tested
 - [ ] Dark mode, VoiceOver/TalkBack, deep links and push navigation tested

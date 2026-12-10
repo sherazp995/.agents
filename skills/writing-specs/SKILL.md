@@ -191,7 +191,7 @@ A test that cannot fail is noise. Before calling a test done, break the code it 
 
 A mutation counts when the example fails *because of the behaviour you changed*: an assertion failure, or a runtime error the change itself causes (turning `user&.name` into `user.name` and getting `NoMethodError` on nil is a valid result). Judge by the failure's cause, not the count: a single-example run is supposed to go fully red. The mutation is invalid, so redo it and don't report it, when the output is a `SyntaxError`, a load error, RSpec's "errors occurred outside of examples", or an error unrelated to the behaviour (a dangling `.first` after deleting part of a chain, a stray `end`, a typo'd name). Run `ruby -c <file>` on the mutated file when in doubt.
 
-When a mutation survives, trace whether the line can run at all before writing a test. If no caller can reach it (a flag nothing reads later, a callback whose condition the path never meets), it is dead code. If your change made it dead, delete it (rule 35) and correct any PR claim that relied on it; if it was already dead, or in a review, report it. Don't write a test to prove dead code works.
+When a mutation survives, trace whether the line can run at all before writing a test. If no caller can reach it (a flag nothing reads later, a callback whose condition the path never meets), it is dead code. If your change made it dead, delete it in the same change and correct any PR claim that relied on it; if it was already dead, or in a review, report it. Don't write a test to prove dead code works.
 
 **Don't:** ship a spec that passed on the first run and was never seen failing.
 **Do:**
