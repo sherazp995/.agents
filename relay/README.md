@@ -907,11 +907,11 @@ The reminder must be posted by Slackbot, start with "Reminder: " and carry Relay
 
 A reminder carries no author, so **anyone who can set a reminder in a listed channel makes Relay run as that owner**. That is why the task it starts is read-only for its whole life, including later replies in its thread:
 
-- Claude only, with no MCP servers. Only reading tools are allowed (Read, Glob, Grep, Bash, Skill, Task and similar); Edit, Write and every MCP tool are refused.
+- Claude only, with no MCP servers. Only reading tools are allowed (Read, Glob, Grep, Bash, Skill, Task and similar); Edit, Write and every MCP tool are refused. The one exception is a channel with `temp_files: true` on its `slack.reminders` entry: its tasks, follow-ups included, may also use Write and Edit on files inside the temp folders (`/tmp` and the system temp folder), links followed. Nothing else changes, and Relay reads the setting when it starts.
 - Pushes, GitHub writes and every `relay` command are refused with no approval card. Relay's team and team-proposal routes refuse the task too.
 - The thread can't be attached to a terminal chat, and its messages never go to one.
 
-This is a guard, not a sandbox. Bash is allowed so the task can read GitHub and git, and a script the chat writes could still change files or use your GitHub login. List only channels you trust.
+This is a guard, not a sandbox. Bash is allowed so the task can read GitHub and git, so a script it runs could still change files, write to a database it can reach or use your GitHub login, with or without `temp_files`. List only channels you trust.
 
 ---
 

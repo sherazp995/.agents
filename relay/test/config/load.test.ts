@@ -214,6 +214,7 @@ describe('loadRelayConfig', () => {
     expect(loadRelayConfig(writeTemp('relay.config.yaml', reminders(entry('C0CDW07KZ27')))).slack?.reminders).toEqual([{ channel: 'C0CDW07KZ27', act_as: 'U0BP0RW8FCH' }])
     expect(() => loadRelayConfig(writeTemp('relay.config.yaml', reminders(entry('C0CDW07KZ27') + entry('C0CDW07KZ27'))))).toThrow(/listed twice/)
     expect(() => loadRelayConfig(writeTemp('relay.config.yaml', reminders(entry('cohabit-hassan'))))).toThrow(/channel id/)
+    expect(loadRelayConfig(writeTemp('relay.config.yaml', reminders(`${entry('C0CDW07KZ27')}      temp_files: true\n`))).slack?.reminders[0]?.temp_files).toBe(true)
     expect(loadRelayConfig(writeTemp('relay.config.yaml', VALID_CONFIG)).slack).toBeUndefined()
   })
 

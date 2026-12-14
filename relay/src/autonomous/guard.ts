@@ -23,7 +23,9 @@
  * a script it wrote.
  */
 
-import { basename } from 'node:path'
+import { lstatSync, realpathSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { z } from 'zod'
 import type { HookDecisionRequest, HookDecisionResult, InvocationContext } from '../engine/hook-bridge.js'
 import type { KillSwitch } from '../killswitch.js'
@@ -40,6 +42,8 @@ export type GuardDeps = {
   isKillSwitchEngaged(): Promise<boolean>
   /** Uses up an approval for this exact command, or reports or requests one. */
   requestShellWrite(context: InvocationContext, write: { command: string; cwd: string }): Promise<ShellWriteAnswer>
+  /** Whether a read-only task's reminder channel is set to `temp_files` in this laptop's config; absent means none is. */
+  allowsTempFiles?(task: AutonomousTask): Promise<boolean>
 }
 
 export type AutonomousGuard = {
@@ -79,7 +83,12 @@ export function createAutonomousGuard(deps: GuardDeps): AutonomousGuard {
       const stale = await staleMember(context, deps)
       if (stale !== undefined) return deny(stale)
     } else if (task.leaseGeneration !== context.leaseGeneration) return deny('this worker was superseded (stale lease generation)')
-    if (task.readOnly) return readOnlyDecision(parsed.data.toolName, parsed.data.toolInput)
+    if (task.readOnly) {
+      if (writesTempFile(parsed.data.toolName, parsed.data.toolInput) && (await deps.allowsTempFiles?.(task)) === true) {
+        return { decision: 'allow', reason: 'a temp file, which this reminder channel allows' }
+      }
+      return readOnlyDecision(parsed.data.toolName, parsed.data.toolInput)
+    }
     if (member && parsed.data.toolName.startsWith('mcp__')) return deny('team members have no MCP tools: your final text goes to the lead, who posts.')
     if (parsed.data.toolName !== 'Bash') return { decision: 'allow', reason: 'only shell commands are checked' }
     const input = shellInputSchema.safeParse(parsed.data.toolInput)
@@ -118,6 +127,8 @@ export function createAutonomousGuard(deps: GuardDeps): AutonomousGuard {
  * every relay command are refused below, with no approval card. Like the
  * rest of this guard it is a speed bump for Bash, not a sandbox: a script
  * the chat writes can still get around it (relay/README.md, "Reminders").
+ * A reminder channel set to `temp_files` also gets Write and Edit, inside
+ * the temp folders only.
  */
 export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   'Read',
@@ -151,6 +162,27 @@ function readOnlyDecision(toolName: string, toolInput: unknown): HookDecisionRes
   if ('error' in writes) return deny(`could not parse this command (${writes.error}); rewrite it plainly`)
   if (writes.length > 0) return deny(`${READ_ONLY_PREFIX}, so it may not write to a remote (${writes.join(', ')}); there is no approval for it.`)
   return { decision: 'allow', reason: 'no remote write' }
+}
+
+const fileInputSchema = z.object({ file_path: z.string().min(1) }).passthrough()
+
+/** Whether this is a Write or Edit of a file that really lands inside a temp folder, links followed. */
+function writesTempFile(toolName: string, toolInput: unknown): boolean {
+  if (toolName !== 'Write' && toolName !== 'Edit') return false
+  const input = fileInputSchema.safeParse(toolInput)
+  if (!input.success) return false
+  const path = input.data.file_path
+  // `..` after a link means something else to the filesystem than to a path join, so none is taken.
+  if (!isAbsolute(path) || path.split(sep).includes('..')) return false
+  try {
+    let existing = path
+    while (lstatSync(existing, { throwIfNoEntry: false }) === undefined) existing = dirname(existing)
+    // Throws for a link that points nowhere, which a write would follow out of the folder.
+    const target = join(realpathSync(existing), relative(existing, path))
+    return [tmpdir(), '/tmp'].some((root) => target.startsWith(`${realpathSync(root)}${sep}`))
+  } catch {
+    return false
+  }
 }
 
 /** Why a member's token is no longer good (its assignment gone, not running, or superseded); undefined when it is. */

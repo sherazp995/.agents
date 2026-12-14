@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { mkdtempSync, rmSync, symlinkSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, describe, expect, it } from 'vitest'
 import { createAutonomousGuard, remoteWrites, type GuardDeps, type ShellWriteAnswer } from '../../src/autonomous/guard.js'
 import type { AutonomousTask } from '../../src/autonomous/store.js'
 import type { Assignment } from '../../src/teams/types.js'
@@ -199,6 +202,42 @@ describe('the guard for a reminder\'s read-only task', () => {
     }
     const { guard: normal } = guardWith({ kind: 'pending' })
     expect(await normal.decide(bash('', 'Edit'), CONTEXT)).toMatchObject({ decision: 'allow' })
+  })
+
+  const scratch = mkdtempSync(join(tmpdir(), 'relay-guard-'))
+  afterAll(() => rmSync(scratch, { recursive: true, force: true }))
+  const file = (toolName: string, file_path: string): HookDecisionRequest => ({ toolUseId: 'u', toolName, sessionId: 's', toolInput: { file_path } }) as HookDecisionRequest
+  const optedIn = () => guardWith({ kind: 'approved' }, { loadTask: async () => READ_ONLY, allowsTempFiles: async () => true })
+
+  it('lets a channel set to temp_files write and edit temp files, and no other channel', async () => {
+    const { guard } = optedIn()
+    for (const request of [file('Write', join(scratch, 'new/draft.md')), file('Edit', '/tmp/relay-guard-draft.md')]) {
+      expect(await guard.decide(request, CONTEXT)).toMatchObject({ decision: 'allow' })
+      expect(await readOnlyGuard().guard.decide(request, CONTEXT)).toMatchObject({ decision: 'deny' })
+      const { guard: other } = guardWith({ kind: 'approved' }, { loadTask: async () => READ_ONLY, allowsTempFiles: async () => false })
+      expect(await other.decide(request, CONTEXT)).toMatchObject({ decision: 'deny' })
+    }
+  })
+
+  it('keeps a temp_files channel read-only outside the temp folders and for every other limit', async () => {
+    symlinkSync(homedir(), join(scratch, 'home'))
+    symlinkSync(join(homedir(), 'relay-guard-missing'), join(scratch, 'dangling'))
+    const { guard, requested } = optedIn()
+    const refused = [
+      file('Write', join(homedir(), 'draft.md')),
+      file('Write', join(scratch, 'home/draft.md')),
+      file('Write', join(scratch, 'dangling')),
+      file('Write', `${scratch}/home/../draft.md`),
+      file('Write', 'draft.md'),
+      file('NotebookEdit', join(scratch, 'a.ipynb')),
+      file('mcp__slack__send_message', join(scratch, 'a')),
+      bash('git push origin main'),
+      bash('relay notify hi'),
+    ]
+    for (const request of refused) {
+      expect(await guard.decide(request, CONTEXT)).toMatchObject({ decision: 'deny', reason: expect.stringContaining('read access only') })
+    }
+    expect(requested).toEqual([])
   })
 
   it('refuses remote writes and every relay command without posting an approval card, even when approvals would pass', async () => {

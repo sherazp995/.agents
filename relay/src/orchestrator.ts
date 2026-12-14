@@ -1624,6 +1624,7 @@ export async function startOrchestrator(
       config: options.autonomous,
       killSwitch,
       secrets,
+      tempFileChannels: new Set((options.slack?.reminders ?? []).filter((entry) => entry.temp_files === true).map((entry) => entry.channel)),
       ...(teamProposer ? { teamProposer } : {}),
       ...(options.policy.approvals ? { approvalPolicy: options.policy.approvals } : {}),
       ...(options.failover ? { failover: options.failover } : {}),

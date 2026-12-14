@@ -90,6 +90,8 @@ export type AutonomousRuntimeOptions = {
   failover?: FailoverGate
   /** This laptop's env key (src/worker-env/keys.ts); without it, a session that needs a stored env waits. */
   workerEnvKey?: ReaderKey | null
+  /** Reminder channels set to `temp_files`: their read-only tasks may also write and edit temp files. */
+  tempFileChannels?: ReadonlySet<string>
 }
 
 export type AutonomousRuntime = {
@@ -125,6 +127,7 @@ export async function startAutonomousRuntime(options: AutonomousRuntimeOptions):
     loadAssignment: (assignmentId) => loadAssignment(pool, assignmentId),
     isKillSwitchEngaged: killSwitchCheck(options.killSwitch),
     requestShellWrite: (context, write) => requestShellWrite(pool, operationDeps, context, write),
+    allowsTempFiles: async (task) => options.tempFileChannels?.has(threadChatRef(await threadRefOf(task)).channel) === true,
   })
   const bridge = new HookBridgeServer({
     decide: guard.decide,

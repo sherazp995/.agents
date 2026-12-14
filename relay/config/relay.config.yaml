@@ -23,7 +23,8 @@ secrets:
 slack:
   # Slackbot reminders that mention Relay start a read-only task here, run as
   # the owner below (README, "Reminders"). Anyone who can post in a listed
-  # channel can set one, so list only channels you trust.
+  # channel can set one, so list only channels you trust. temp_files also lets
+  # that channel's reminder tasks write and edit files in the temp folders.
   reminders:
     - channel: C0CDW07KZ27 # cohabit-hassan
       act_as: U0BP0RW8FCH
@@ -31,6 +32,9 @@ slack:
       act_as: U0BP0RW8FCH
     - channel: C0CGAM76QBS # insitu-hassan
       act_as: U0BP0RW8FCH
+    - channel: C0BNVDPA9B7 # daily outreach drafts
+      act_as: U0CGSMKU23B # Ahsan
+      temp_files: true
 
 # failover:
 #   # Two laptops sharing one cloud database; only one answers Slack at a

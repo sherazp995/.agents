@@ -323,7 +323,8 @@ export const relayConfigSchema = z
     // Slackbot channel reminders Relay takes (src/chat/slack/reminder.ts):
     // each channel with the Slack user, an owner, the reminder runs as. A
     // reminder carries no author, so whoever can set one in a listed channel
-    // makes Relay run as that user; the task it starts is read-only. Needs
+    // makes Relay run as that user; the task it starts is read-only, and
+    // `temp_files` adds only Write and Edit inside the temp folders. Needs
     // autonomous mode. Absent means no reminder is taken.
     slack: z
       .object({
@@ -333,6 +334,7 @@ export const relayConfigSchema = z
               .object({
                 channel: z.string().regex(/^[CG][A-Z0-9]+$/, 'a Slack channel id, like C0123ABC (not a name or a DM)'),
                 act_as: z.string().regex(/^[UW][A-Z0-9]+$/, 'a Slack user id, like U0123ABC'),
+                temp_files: z.boolean().optional(),
               })
               .strict(),
           )
