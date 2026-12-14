@@ -10,7 +10,7 @@ import { acquireLease, intakeMention, type AutonomousTask } from '../../src/auto
 import { runTurnOnPool, turnCwd, type TurnRunnerDeps } from '../../src/autonomous/turn-runner.js'
 import { applyMigrations } from '../../src/db/migrate.js'
 import { closePool, createPool } from '../../src/db/pool.js'
-import { claudeProjectFolder, createChatSync, pruneChats, saveChat } from '../../src/failover/chats.js'
+import { claudeProjectFolder, createChatSync, pruneChats, restoreChat, saveChat } from '../../src/failover/chats.js'
 import { createLogger } from '../../src/obs/logger.js'
 import { provisionPrincipal } from '../../src/tenancy/principals.js'
 import { resolveWorkspaceId } from '../../src/tenancy/workspaces.js'
@@ -107,6 +107,21 @@ describe('saved chats', () => {
     return { resumed, prompt }
   }
 
+  /** The pool, noting each statement; `afterFirst` runs once the first one has answered. */
+  function watched(afterFirst?: () => Promise<unknown>): { db: Pool; statements: string[] } {
+    const statements: string[] = []
+    const query = async (text: string, values: unknown[]) => {
+      statements.push(text)
+      const first = statements.length === 1
+      const result = await pool.query(text, values)
+      if (first) await afterFirst?.()
+      return result
+    }
+    return { db: { query } as unknown as Pool, statements }
+  }
+
+  const placeOn = (place: Laptop, context: TurnRequestContext, sessionId: string) => ({ taskId: context.task.id, sessionId, cwd: place.cwd, projectsDir: realpathSync(place.projects) })
+
   it("continues one chat across two laptops: A's chat, continued on B, picked up on A again holds B's turn", async () => {
     const context = await newTask()
     const a = laptop('laptop-a')
@@ -126,6 +141,49 @@ describe('saved chats', () => {
     expect(readFileSync(join(chatFile(a, sessionId), '..', sessionId, 'tool-results', 'laptop-b.txt'), 'utf8')).toBe('laptop-b')
     const { rows } = await pool.query('SELECT revision, saved_by FROM failover_chats WHERE task_id = $1', [context.task.id])
     expect(rows).toEqual([{ revision: '3', saved_by: 'laptop-a' }])
+  })
+
+  it("does not read the stored archive when this laptop's copy is current", async () => {
+    const context = await newTask()
+    const a = laptop('laptop-a')
+    const state = { sessionId: null as string | null, accountKey: null as string | null }
+    await turn(a, context, state)
+    const { db, statements } = watched()
+
+    expect(await restoreChat(db, placeOn(a, context, state.sessionId ?? ''))).toBe(true)
+
+    expect(statements.join('\n')).not.toMatch(/\barchive\b/)
+  })
+
+  it('records the revision of the archive it unpacked when a newer save lands between its two reads', async () => {
+    const context = await newTask()
+    const a = laptop('laptop-a')
+    const b = laptop('laptop-b')
+    const state = { sessionId: null as string | null, accountKey: null as string | null }
+    await turn(a, context, state)
+    await turn(b, context, state)
+    const sessionId = state.sessionId ?? ''
+    const { db } = watched(() => turn(b, context, state))
+
+    expect(await restoreChat(db, placeOn(a, context, sessionId))).toBe(true)
+
+    expect(readFileSync(chatFile(a, sessionId), 'utf8')).toBe('turn on laptop-a\nturn on laptop-b\nturn on laptop-b\n')
+    expect(readFileSync(join(chatFile(a, sessionId), '..', `${sessionId}.relay-revision`), 'utf8')).toBe('3\n')
+  })
+
+  it("does not restore another session's chat stored between its two reads", async () => {
+    const context = await newTask()
+    const a = laptop('laptop-a')
+    const b = laptop('laptop-b')
+    const state = { sessionId: null as string | null, accountKey: null as string | null }
+    await turn(a, context, state)
+    await turn(b, context, state)
+    const sessionId = state.sessionId ?? ''
+    const { db } = watched(() => pool.query("UPDATE failover_chats SET session_id = 'another' WHERE task_id = $1", [context.task.id]))
+
+    expect(await restoreChat(db, placeOn(a, context, sessionId))).toBe(false)
+
+    expect(readFileSync(chatFile(a, sessionId), 'utf8')).toBe('turn on laptop-a\n')
   })
 
   it('refuses a save built on an older copy than the stored one', async () => {

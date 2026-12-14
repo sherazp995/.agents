@@ -106,22 +106,25 @@ export async function saveChat(pool: Pool, place: ChatPlace & { workspaceId: str
  * it whichever login made it; false when nothing is stored for this session.
  */
 export async function restoreChat(pool: Pool, place: ChatPlace): Promise<boolean> {
-  const { rows } = await pool.query<{ session_id: string; revision: string; archive: Buffer }>(
-    'SELECT session_id, revision, archive FROM failover_chats WHERE task_id = $1',
-    [place.taskId],
-  )
+  const { rows } = await pool.query<{ session_id: string; revision: string }>('SELECT session_id, revision FROM failover_chats WHERE task_id = $1', [place.taskId])
   const stored = rows[0]
   if (stored === undefined || stored.session_id !== place.sessionId) return false
-  const revision = Number(stored.revision)
   const dir = await chatDir(place)
   const file = `${place.sessionId}.jsonl`
-  if (existsSync(join(dir, file)) && (await readMarker(dir, place.sessionId)) >= revision) return true
+  if (existsSync(join(dir, file)) && (await readMarker(dir, place.sessionId)) >= Number(stored.revision)) return true
+
+  // The archive is megabytes, so it is read only now. The row may have changed since: the revision comes from
+  // this read, the one the archive belongs to, and another session's archive is not taken.
+  const { rows: newer } = await pool.query<{ revision: string; archive: Buffer }>('SELECT revision, archive FROM failover_chats WHERE task_id = $1 AND session_id = $2', [place.taskId, place.sessionId])
+  const saved = newer[0]
+  if (saved === undefined) return false
+  const revision = Number(saved.revision)
 
   await mkdir(dir, { recursive: true, mode: 0o700 })
   // Unpacked beside the chat first, so a bad archive never replaces a good copy and only the two expected names move in.
   const staging = await mkdtemp(join(dir, '.relay-restore-'))
   try {
-    await tar(['-xzf', '-', '-C', staging], stored.archive)
+    await tar(['-xzf', '-', '-C', staging], saved.archive)
     const entries = await readdir(staging)
     if (!entries.includes(file) || entries.some((entry) => entry !== file && entry !== place.sessionId)) throw new Error('the saved chat holds unexpected files')
     if (!(await lstat(join(staging, file))).isFile()) throw new Error('the saved chat file is not a file')
