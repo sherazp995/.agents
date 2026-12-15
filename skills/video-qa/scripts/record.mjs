@@ -2,16 +2,19 @@
 // Records one video per version of a scenario; with --full, also joins them into
 // a single before/after film with title cards. See ../SKILL.md for the format.
 import { chromium } from 'playwright-core';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, renameSync, writeFileSync, existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
 const EXPECT_TIMEOUT_MS = 5000;
-const ACTION_TIMEOUT_MS = 10000;
+const ACTION_TIMEOUT_MS = 5000;
 const NAVIGATION_TIMEOUT_MS = 30000;
 const BANNER_HEIGHT = 56;
-const CAPTION_MARGIN = 24;
-const STRIP_COLOUR = '0x111827';
+// A freeze this long (seconds) in a finished clip is a stuck-looking video: the run is INCOMPLETE.
+const FREEZE_SECONDS = 2;
+// A caption may hold the screen up to 2.5s plus its read pause; a freeze longer than this is stuck, shorter ones are reading holds.
+const FREEZE_FAIL_SECONDS = 2.8;
+const CAPTION_MAX_CHARS = 60;
 const CARD_SECONDS = 3;
 const FPS = 25;
 // Magenta, rare on real pages, so a frame showing it at the edges really has the page drawn there.
@@ -65,12 +68,8 @@ const TRIM = scenario.trimWaits !== false;
 const FULL = Boolean(fullFlag) || scenario.full === true;
 const outDir = resolve(outArg || join(dirname(resolve(scenarioPath)), 'video'));
 const viewport = scenario.viewport || { width: 1280, height: 800 };
-// The banner gets its own strip above the page and the captions their own strip below it,
-// so neither ever hides part of the page. The caption strip height is set once all captions are known.
+// The banner gets its own strip above the page. Captions are burned over the video at bottom centre.
 const frame = { width: viewport.width, height: viewport.height + BANNER_HEIGHT };
-let stripHeight = 0;
-// libass sizes SRT fonts against a 288px-high script; this keeps the size captions had over a bannered frame.
-const CAPTION_PX = Math.round(20 * (viewport.height + BANNER_HEIGHT) / 288);
 
 // Human pacing: a visible cursor glides to each target, typing has an uneven rhythm,
 // and there is a short varied pause before every action. "pace": "fast" turns it off.
@@ -78,8 +77,15 @@ const HUMAN = scenario.pace !== 'fast';
 const jitter = (min, max) => min + Math.random() * (max - min);
 const pause = (page, min, max) => (HUMAN ? page.waitForTimeout(jitter(min, max)) : null);
 // Time to read a step's caption before acting, and to see its result after; a check shows PASS or FAIL, so it holds longer.
-const READ_PAUSE_MS = CAPTIONS ? [250, 500] : [80, 200];
-const HOLD_MS = CAPTIONS ? { action: 700, check: 1500 } : { action: 350, check: 700 };
+const READ_PAUSE_MS = CAPTIONS ? [100, 250] : [80, 200];
+const HOLD_MS = { action: 350, check: 700 };
+// The text a caption shows: no step number, no PASS or FAIL, no trailing period.
+const plainCaption = (text) => String(text).split('\n')
+  .map((line) => line.replace(/^\s*Step\s+\d+\s*\/\s*\d+\s*:\s*/i, '').trim())
+  .filter((line) => line && !/^(PASS|FAIL)\b/i.test(line)).join(' ')
+  .replace(/\s*\b(PASS|FAIL)\b:?/g, '').replace(/[.\s]+$/, '').trim();
+// Reading time: about 60ms per character, at least 1.2s and at most 2.5s.
+const captionHold = (text) => Math.min(2500, Math.max(1200, 60 * plainCaption(text).length));
 
 // Headless recordings have no OS pointer, so draw the usual one: an arrow, a hand over what is clickable, an I-beam over text fields.
 const svg = (width, height, body) => `url("data:image/svg+xml,${encodeURIComponent(
@@ -114,19 +120,28 @@ const CURSOR_SCRIPT = `
     };
     // Lets the recorder show the pointer on a freshly loaded page without sending the page any mouse event.
     window.__videoQaCursor = place;
+    // A small ring that grows and fades where the button goes down.
+    window.__videoQaPress = (x, y) => {
+      const ring = document.createElement('div');
+      ring.setAttribute('aria-hidden', 'true');
+      ring.style.cssText = 'position:fixed;z-index:2147483646;pointer-events:none;width:26px;height:26px;border-radius:50%;'
+        + 'border:2px solid rgba(37,99,235,.9);background:rgba(37,99,235,.18);left:' + (x - 13) + 'px;top:' + (y - 13) + 'px';
+      document.documentElement.appendChild(ring);
+      ring.animate([{ transform: 'scale(.4)', opacity: 1 }, { transform: 'scale(1.3)', opacity: 0 }], { duration: 380, easing: 'ease-out' })
+        .finished.then(() => ring.remove(), () => ring.remove());
+    };
     for (const type of ['mousemove', 'mouseup']) document.addEventListener(type, (e) => place(e.clientX, e.clientY), true);
   });`;
 
 let mouse = { x: 640, y: 360 };
-// A hand on a mouse: a slightly bent path, slow to start and to arrive, taking longer for a far or small target.
-async function glide(page, x, y, size) {
+// One eased bezier move from the pointer's current spot; each move starts where the last ended, never a jump.
+async function bezier(page, x, y, duration, bendShare) {
   const from = mouse;
   const dx = x - from.x;
   const dy = y - from.y;
   const distance = Math.hypot(dx, dy);
-  if (distance >= 2) {
-    const duration = Math.min(850, 170 + 110 * Math.log2(1 + distance / Math.max(size, 12))) * jitter(0.85, 1.15);
-    const bend = Math.min(40, distance * jitter(0.04, 0.12)) * (Math.random() < 0.5 ? -1 : 1);
+  if (distance >= 1) {
+    const bend = Math.min(40, distance * jitter(0.04, 0.12)) * bendShare * (Math.random() < 0.5 ? -1 : 1);
     const control = (along, share) => ({
       x: from.x + dx * along - (dy / distance) * bend * share,
       y: from.y + dy * along + (dx / distance) * bend * share,
@@ -145,18 +160,63 @@ async function glide(page, x, y, size) {
   mouse = { x, y };
 }
 
+// A hand on a mouse: about 250ms for a short move, up to about 700ms across the screen. A long move overshoots
+// by a few px and corrects back.
+async function glide(page, x, y) {
+  const distance = Math.hypot(x - mouse.x, y - mouse.y);
+  if (distance < 2) return;
+  const duration = Math.min(700, 250 + 450 * Math.min(1, distance / 1000)) * jitter(0.9, 1.1);
+  if (distance > 400) {
+    const over = jitter(3, 8);
+    await bezier(page, x + ((x - mouse.x) / distance) * over, y + ((y - mouse.y) / distance) * over, duration, 1);
+    await bezier(page, x, y, jitter(110, 170), 0.3);
+  } else {
+    await bezier(page, x, y, duration, 1);
+  }
+}
+
+// Holds the pointer for `ms`, letting it drift 1 to 3px now and then so it is never frozen.
+async function holdStill(page, ms) {
+  if (!HUMAN) return page.waitForTimeout(ms);
+  const end = Date.now() + ms;
+  let left = ms;
+  while (left > 0) {
+    const wait = Math.min(left, jitter(350, 700));
+    await page.waitForTimeout(wait);
+    if (Date.now() + 160 < end) {
+      const angle = jitter(0, 2 * Math.PI);
+      const size = jitter(1, 3);
+      await bezier(page, mouse.x + Math.cos(angle) * size, mouse.y + Math.sin(angle) * size, jitter(110, 160), 0);
+    }
+    left = end - Date.now();
+  }
+}
+
+// Several wheel steps that ease out, never one jump.
+async function wheelScroll(page, dy) {
+  const steps = Math.min(16, Math.max(6, Math.round(Math.abs(dy) / 60)));
+  let sent = 0;
+  for (let i = 1; i <= steps; i += 1) {
+    const done = Math.round(dy * (1 - (1 - i / steps) ** 3));
+    await page.mouse.wheel(0, done - sent);
+    sent = done;
+    await page.waitForTimeout(30 + 30 * i / steps);
+  }
+}
+
 // acted.at records when the action itself took place, after the cursor glide and the typing, so a cut never removes them.
 async function moveTo(page, selector, acted) {
   const target = page.locator(selector).first();
   if (HUMAN) {
     // Scroll to an off-screen target visibly instead of jumping there.
-    const scrolled = await target.evaluate((el) => {
-      const { top, bottom } = el.getBoundingClientRect();
-      const away = top < 0 || bottom > window.innerHeight;
-      if (away) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      return away;
+    const away = await target.evaluate((el) => {
+      const { top, bottom, height } = el.getBoundingClientRect();
+      return top < 0 || bottom > window.innerHeight ? top + height / 2 - window.innerHeight / 2 : 0;
     });
-    if (scrolled) await pause(page, 500, 700);
+    if (away) {
+      await wheelScroll(page, away);
+      await pause(page, 150, 300);
+    }
   }
   await target.scrollIntoViewIfNeeded();
   if (!HUMAN) return { target };
@@ -165,8 +225,9 @@ async function moveTo(page, selector, acted) {
   if (box) {
     const x = box.x + box.width * jitter(0.35, 0.65);
     const y = box.y + box.height * jitter(0.35, 0.65);
-    await glide(page, x, y, Math.min(box.width, box.height));
-    await pause(page, 110, 260);
+    await glide(page, x, y);
+    // Settle on the target for 150 to 300ms before clicking.
+    await pause(page, 150, 300);
     // Click where the pointer rests, so it does not jump to the middle; not when something else is at that point.
     const hit = await target.evaluate((el, at) => el.contains(document.elementFromPoint(at.x, at.y)), { x, y });
     if (hit) position = { x: x - box.x, y: y - box.y };
@@ -178,8 +239,11 @@ async function moveTo(page, selector, acted) {
 // Click options: where the pointer rests, with the button held down as briefly as a finger holds it.
 const clickAt = (position, extra) => ({ ...extra, ...(position && { position }), ...(HUMAN && { delay: jitter(50, 110) }) });
 
+const pressFeedback = (page) => (HUMAN ? page.evaluate(({ x, y }) => window.__videoQaPress?.(x, y), mouse).catch(() => {}) : null);
+
 async function humanType(page, selector, value, clear, acted) {
   const { target, position } = await moveTo(page, selector, acted);
+  await pressFeedback(page);
   await target.click(clickAt(position));
   // fill starts empty; type appends, so put the caret after the existing text.
   if (clear) await target.fill('');
@@ -210,6 +274,7 @@ const ACTIONS = {
   // `button: "right"` opens a context menu; the cursor glides there first, so hover-driven menus see it.
   click: async (page, s, base, acted) => {
     const { target, position } = await moveTo(page, s.selector, acted);
+    await pressFeedback(page);
     await target.click(clickAt(position, s.button && { button: s.button }));
   },
   fill: (page, s, base, acted) => humanType(page, s.selector, String(s.value ?? ''), true, acted),
@@ -219,6 +284,7 @@ const ACTIONS = {
   hover: (page, s, base, acted) => moveTo(page, s.selector, acted),
   check: async (page, s, base, acted) => {
     const { target, position } = await moveTo(page, s.selector, acted);
+    await pressFeedback(page);
     await target.check(clickAt(position));
   },
   wait: (page, s) => page.waitForTimeout(s.ms ?? 1000),
@@ -283,6 +349,10 @@ function scenarioErrors() {
     if (!ACTIONS[step.action] && !EXPECTATIONS[step.action]) errors.push(`unknown action "${step.action}" in step ${i + 1}`);
     if (step.button !== undefined && !['left', 'right', 'middle'].includes(step.button)) errors.push(`button must be left, right or middle in step ${i + 1}`);
   });
+  for (const [i, step] of steps.entries()) {
+    const text = plainCaption(step.caption ?? '');
+    if (text.length > CAPTION_MAX_CHARS) console.error(`warning: caption of step ${i + 1} has ${text.length} characters (keep it under ${CAPTION_MAX_CHARS}, one line)`);
+  }
   if (!steps.some((step) => EXPECTATIONS[step.action])) errors.push('steps need at least one expect_* check');
   for (const key of ['captions', 'trimWaits', 'full']) {
     if (scenario[key] !== undefined && typeof scenario[key] !== 'boolean') errors.push(`${key} must be true or false`);
@@ -296,6 +366,10 @@ function scenarioErrors() {
 const errors = scenarioErrors();
 if (errors.length) {
   console.error(`invalid scenario:\n- ${errors.join('\n- ')}`);
+  process.exit(2);
+}
+if (CAPTIONS && !/\sass\s/.test(execFileSync('ffmpeg', ['-hide_banner', '-filters']).toString())) {
+  console.error('captions need ffmpeg with libass (the ass filter). On macOS: export PATH="$(brew --prefix ffmpeg-full)/bin:$PATH"');
   process.exit(2);
 }
 const font = execFileSync('fc-match', ['-f', '%{file}', 'sans:bold']).toString().trim();
@@ -490,6 +564,7 @@ async function recordVersion(browser, version) {
     if (page.url() !== 'about:blank' && !looking) await pause(page, ...READ_PAUSE_MS);
     const kind = EXPECTATIONS[step.action] ? 'check' : 'action';
     let outcome = null;
+    const actionFrom = Date.now();
     if (aborted) {
       outcome = { ok: false, skipped: true, note: 'skipped, an earlier step could not run' };
     } else if (kind === 'check') {
@@ -531,8 +606,11 @@ async function recordVersion(browser, version) {
     if (outcome && !outcome.ok) marks.failed.push({ from: start, to: now() });
     else if (['expect_visible', 'expect_text'].includes(step.action)) marks.seen.push(now());
     looking = Boolean(HUMAN && !CAPTIONS && kind === 'check' && outcome.ok && EXPECTATIONS[steps[i + 1]?.action]);
-    const hold = (outcome ? HOLD_MS.check : HOLD_MS.action) * (HUMAN ? jitter(0.75, 1.3) : 1);
-    await page.waitForTimeout(step.holdMs ?? (looking ? jitter(80, 160) : hold));
+    const base = CAPTIONS ? captionHold(step.caption) : outcome ? HOLD_MS.check : HOLD_MS.action;
+    // Time the action itself took (glide, scroll, typing) already shows motion, so it counts toward the hold.
+    const spent = CAPTIONS && kind === 'action' ? Date.now() - actionFrom : 0;
+    const hold = Math.max(250, base * (HUMAN ? jitter(0.85, 1) : 1) - spent);
+    await holdStill(page, step.holdMs ?? (looking ? jitter(80, 160) : hold));
     cues.push({ start, end: now(), text: captionFor(step, i, steps.length, outcome) });
     results.push({ step: i + 1, caption: step.caption, action: step.action, kind, ...(outcome || { ok: true, note: 'done' }) });
   }
@@ -631,29 +709,6 @@ function textFile(name, text) {
 // drawtext reads % as an expansion; expansion=none prints user text exactly as written.
 const drawText = (file, options) => `drawtext=fontfile='${font}':textfile=${file}:expansion=none:fontcolor=white:${options}`;
 
-// Tall enough for the longest caption once wrapped (at least two lines), so every clip and card share one size.
-function stripHeightFor(texts) {
-  const perLine = Math.floor((viewport.width - 2 * CAPTION_MARGIN) / (CAPTION_PX * 0.5));
-  const lines = Math.max(2, ...texts.map((text) => text.split('\n')
-    .reduce((n, line) => n + Math.max(1, Math.ceil(line.length / perLine)), 0)));
-  // libx264 needs an even frame height.
-  const height = Math.ceil(lines * CAPTION_PX * 1.2 + CAPTION_PX);
-  return height + ((viewport.height + height) % 2);
-}
-
-// Dark strip with the captions centred in it. force_style reads Alignment as legacy SSA, where 10 is middle centre.
-function captionStrip(srt) {
-  const style = `PlayResX=${viewport.width},PlayResY=${stripHeight},FontName=Noto Sans,FontSize=${CAPTION_PX},Bold=1,`
-    + `PrimaryColour=&H00FFFFFF,BorderStyle=1,Outline=0,Shadow=0,Alignment=10,`
-    + `MarginL=${CAPTION_MARGIN},MarginR=${CAPTION_MARGIN},MarginV=0`;
-  return `color=c=${STRIP_COLOUR}:s=${viewport.width}x${stripHeight}:r=${FPS},subtitles=${srt}:force_style='${style}'`;
-}
-
-// Page filters, then the caption strip stacked below the page; with captions off, the page filters alone.
-const withStrip = (pageFilters, srt, tail) => (CAPTIONS ? ['-filter_complex',
-  `[0:v]${pageFilters}[page];${captionStrip(srt)}[strip];[page][strip]vstack=inputs=2:shortest=1${tail}[v]`, '-map', '[v]']
-  : ['-vf', `${pageFilters}${tail}`]);
-
 // Drops the cut waits from the footage and closes the gaps, matching the shifted caption times.
 function cutFilter(cuts) {
   if (!cuts.length) return '';
@@ -661,12 +716,42 @@ function cutFilter(cuts) {
   return `,select='not(${spans})',setpts=N/FRAME_RATE/TB`;
 }
 
-// The clean clip, its contact sheet and last frame; with --full, also the clip with a banner strip
-// above the page naming the version. Step captions sit in the strip below the page.
+// ASS time: H:MM:SS.cc
+const assTime = (ms) => {
+  const cs = Math.round(ms / 10);
+  const pad = (n, w = 2) => String(n).padStart(w, '0');
+  return `${Math.floor(cs / 360000)}:${pad(Math.floor(cs / 6000) % 60)}:${pad(Math.floor(cs / 100) % 60)}.${pad(cs % 100)}`;
+};
+
+// The approved caption style, scaled from the 1280x800 script to the real video size: white Avenir Next Demi Bold
+// in a translucent dark box at bottom centre. Text comes from the cues with step numbers and PASS/FAIL removed.
+function assFile(cues, width, height) {
+  const k = height / 800;
+  const n = (v) => Math.round(v * k);
+  const lines = cues.map((c) => ({ ...c, text: plainCaption(c.text) })).filter((c) => c.text)
+    .map((c) => `Dialogue: 0,${assTime(c.start)},${assTime(c.end)},Cap,,0,0,0,,${c.text.replace(/[{}]/g, '')}`);
+  return `[Script Info]
+ScriptType: v4.00+
+PlayResX: ${width}
+PlayResY: ${height}
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Cap,Avenir Next Demi Bold,${n(42)},&H00FFFFFF,&H00FFFFFF,&H26000000,&H26000000,0,0,0,0,100,100,0.2,0,3,${n(10)},0,2,${n(70)},${n(70)},${n(28)},1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+${lines.join('\n')}
+`;
+}
+
+// Records are made without captions; with captions on, the clean clip is rendered a second time with the captions
+// burned in at bottom centre over the video, and the clean original stays next to it.
 function burnCaptions(rec) {
   const banner = textFile(`${rec.slug}-banner.txt`, `${rec.label}${rec.detail ? `  ·  ${rec.detail}` : ''}`);
   const colour = rec.role === 'before' ? '0xB42318' : '0x067647';
-  const srt = `${rec.slug}.srt`;
   const tail = ',format=yuv420p,setsar=1';
   const scale = `scale=${viewport.width}:${viewport.height}`;
   // The screencast sends no frames while the page is still, so repeat the last one and end the clip with the last caption.
@@ -678,22 +763,43 @@ function burnCaptions(rec) {
     + drawText(banner, 'fontsize=26:x=24:y=15');
   const out = `${rec.slug}.mp4`;
   if (FULL) {
-    ffmpeg(['-i', rec.webm, ...withStrip(`${page},${bannerStrip}`, srt, tail), '-an', '-c:v', 'libx264', '-preset', 'veryfast',
-      '-crf', '22', ...length, out]);
+    const ass = textFile(`${rec.slug}-full.ass`, assFile(rec.cues, frame.width, frame.height));
+    ffmpeg(['-i', rec.webm, '-vf', `${page},${bannerStrip}${CAPTIONS ? `,ass=${ass}` : ''}${tail}`, '-an', '-c:v', 'libx264',
+      '-preset', 'veryfast', '-crf', '22', ...length, out]);
   }
-  // The footage and captions with no version banner or cards, to share on its own.
-  ffmpeg(['-i', rec.webm, ...withStrip(page, srt, tail), '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22', ...length,
+  // The footage with no captions, banner or cards: the clean original.
+  ffmpeg(['-i', rec.webm, '-vf', `${page}${tail}`, '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22', ...length,
     '-movflags', '+faststart', cleanName(rec)]);
-  // The last frame keeps the banner and shows the last caption in the strip.
-  const last = rec.cues.at(-1);
-  const lastSrt = textFile(`${rec.slug}-final.srt`, `1\n${srtTime(0)} --> ${srtTime(3600000)}\n${last ? last.text : ''}\n`);
-  ffmpeg(['-loop', '1', '-i', rec.pageShot, ...withStrip(`${scale},${bannerStrip}`, lastSrt, ''), '-frames:v', '1', rec.screenshot]);
-  contactSheet(cleanName(rec), `${rec.slug}-sheet.png`);
+  let shown = cleanName(rec);
+  if (CAPTIONS) {
+    const ass = textFile(`${rec.slug}.ass`, assFile(rec.cues, viewport.width, viewport.height));
+    ffmpeg(['-i', cleanName(rec), '-vf', `crop=${viewport.width}:${viewport.height}:0:0,ass=${ass}`, '-c:v', 'libx264', '-crf', '18',
+      '-preset', 'slow', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', '-an', captionedName(rec)]);
+    shown = captionedName(rec);
+  }
+  // The last frame keeps the banner.
+  ffmpeg(['-loop', '1', '-i', rec.pageShot, '-vf', `${scale},${bannerStrip}`, '-frames:v', '1', rec.screenshot]);
+  contactSheet(shown, `${rec.slug}-sheet.png`);
+  rec.freezes = freezes(shown, `${rec.slug}-freezedetect.txt`);
   return FULL ? out : null;
+}
+
+// freezedetect on a finished clip; every freeze it reports is listed, and one over FREEZE_FAIL_SECONDS fails the run (shorter ones are caption reading holds).
+function freezes(clip, logName) {
+  const run = spawnSync('ffmpeg', ['-hide_banner', '-nostats', '-i', join(outDir, clip), '-vf',
+    `freezedetect=n=0.003:d=${FREEZE_SECONDS}`, '-map', '0:v', '-f', 'null', '-'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const log = `${run.stderr}`.split('\n').filter((line) => /freeze_/.test(line)).join('\n');
+  writeFileSync(join(outDir, logName), `${log}\n`);
+  const found = [...log.matchAll(/freeze_duration: ([\d.]+)/g)].map((m) => Number(m[1]));
+  // ffmpeg prints a duration only when the freeze ends; one that lasts to the end of the clip has just a start.
+  const starts = [...log.matchAll(/freeze_start: ([\d.]+)/g)].map((m) => Number(m[1]));
+  if (starts.length > found.length) found.push(Math.round((secondsOf(clip) - starts.at(-1)) * 100) / 100);
+  return found;
 }
 
 // <id>-before.mp4 and <id>-after.mp4; a version without a role keeps its slug.
 const cleanName = (rec) => `${scenario.id || 'video-qa'}-${rec.role || rec.slug}.mp4`;
+const captionedName = (rec) => cleanName(rec).replace(/\.mp4$/, '-captions.mp4');
 
 const secondsOf = (clip) => Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration',
   '-of', 'csv=p=0', join(outDir, clip)]).toString().trim());
@@ -718,8 +824,11 @@ function card(name, lines) {
 // A fix is proven only when a check fails on BEFORE and every step passes on AFTER. An action
 // that could not run (server down, selector missing) or a page that did not fill the video proves
 // nothing, so the run is INCOMPLETE.
+// VIDEO_QA_FREEZE_GATE=off only lists freezes (tests with tiny pages whose only motion is the pointer).
+const frozen = (rec) => process.env.VIDEO_QA_FREEZE_GATE !== 'off' && rec.freezes?.some((f) => f > FREEZE_FAIL_SECONDS);
+
 function verdict(recs) {
-  if (recs.some((r) => r.aborted || !r.frameCheck.ok)) return 'INCOMPLETE';
+  if (recs.some((r) => r.aborted || !r.frameCheck.ok || frozen(r))) return 'INCOMPLETE';
   const checkFailed = (rec) => rec.results.some((r) => r.kind === 'check' && !r.ok);
   if (recs.length === 1) return checkFailed(recs[0]) ? 'FAILING' : 'WORKING';
   if (checkFailed(recs.find((r) => r.role === 'after'))) return 'STILL BROKEN';
@@ -730,6 +839,7 @@ function summaryLine(rec) {
   const stopped = rec.results.find((r) => r.kind === 'action' && !r.ok && !r.skipped);
   if (stopped) return `${rec.label}: stopped at step ${stopped.step}, could not ${stopped.action}`;
   if (!rec.frameCheck.ok) return `${rec.label}: ${rec.frameCheck.note}`;
+  if (frozen(rec)) return `${rec.label}: the video freezes for ${Math.max(...rec.freezes).toFixed(1)}s, fix the scenario and record again`;
   const checks = rec.results.filter((r) => r.kind === 'check');
   const failed = checks.filter((r) => !r.ok);
   if (failed.length === 0) return `${rec.label}: all ${checks.length} checks passed`;
@@ -752,12 +862,10 @@ try {
 } finally {
   await browser.close();
 }
-stripHeight = CAPTIONS ? stripHeightFor(recordings.flatMap((rec) => rec.cues.map((cue) => cue.text))) : 0;
-frame.height = viewport.height + BANNER_HEIGHT + stripHeight;
 
-const outcome = verdict(recordings);
 const finalName = `${scenario.id || 'video-qa'}.mp4`;
 const clips = recordings.map(burnCaptions);
+const outcome = verdict(recordings);
 if (FULL) {
   const segments = [card('title', [scenario.title, '', ...(scenario.subtitle ? [scenario.subtitle] : []),
     ...recordings.map((r) => `${r.label}: ${r.detail || r.baseUrl}`)])];
@@ -780,15 +888,18 @@ const report = {
   captions: CAPTIONS,
   video: FULL ? join(outDir, finalName) : null,
   sideBySide: FULL && existsSync(join(outDir, 'side-by-side.mp4')) ? join(outDir, 'side-by-side.mp4') : null,
-  versions: recordings.map(({ label, detail, baseUrl, role, slug, results, aborted, frameCheck, consoleErrors, screenshot, trimmedMs, blankMs }) => ({
+  versions: recordings.map(({ label, detail, baseUrl, role, slug, results, aborted, frameCheck, consoleErrors, screenshot, trimmedMs, blankMs, freezes }) => ({
     label, detail, baseUrl, role, seconds: secondsOf(cleanName({ role, slug })), trimmedMs, blankMs, clip: FULL ? join(outDir, `${slug}.mp4`) : null,
-    cleanClip: join(outDir, cleanName({ role, slug })), captions: join(outDir, `${slug}.srt`),
+    cleanClip: join(outDir, cleanName({ role, slug })),
+    captionedClip: CAPTIONS ? join(outDir, captionedName({ role, slug })) : null, freezes, freezeLog: join(outDir, `${slug}-freezedetect.txt`), captions: join(outDir, `${slug}.srt`),
     sheet: join(outDir, `${slug}-sheet.png`), screenshot, aborted, frameCheck, results, consoleErrors,
   })),
 };
 writeFileSync(join(outDir, 'results.json'), JSON.stringify(report, null, 2));
 console.log(JSON.stringify({ verdict: outcome, video: report.video, sideBySide: report.sideBySide,
   cleanClips: report.versions.map((v) => v.cleanClip),
+  captionedClips: report.versions.map((v) => v.captionedClip),
+  freezes: report.versions.map((v) => v.freezes),
   sheets: report.versions.map((v) => v.sheet),
   seconds: report.versions.map((v) => v.seconds),
   summary: recordings.map(summaryLine) }, null, 2));

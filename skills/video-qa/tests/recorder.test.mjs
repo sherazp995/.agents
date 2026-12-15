@@ -19,10 +19,10 @@ const missing = [
   hasModules && !process.env.VIDEO_QA_CHANNEL && !existsSync(chromium.executablePath()) && 'Playwright Chromium',
   ...['ffmpeg', 'ffprobe', 'fc-match'].filter((bin) => !onPath(bin)),
 ].filter(Boolean);
-// Homebrew's default ffmpeg has no drawtext or subtitles filter; the recorder needs both (SKILL.md, ffmpeg-full).
+// Homebrew's default ffmpeg has no drawtext or ass filter; the recorder needs both (SKILL.md, ffmpeg-full).
 if (onPath('ffmpeg')) {
   const filters = execFileSync('ffmpeg', ['-hide_banner', '-filters']).toString();
-  missing.push(...['drawtext', 'subtitles'].filter((f) => !new RegExp(`\\s${f}\\s`).test(filters)).map((f) => `ffmpeg with ${f}`));
+  missing.push(...['drawtext', 'ass'].filter((f) => !new RegExp(`\\s${f}\\s`).test(filters)).map((f) => `ffmpeg with ${f}`));
 }
 // CI sets VIDEO_QA_REQUIRE_DEPS=1 so missing tools fail the run instead of skipping it.
 if (missing.length && process.env.VIDEO_QA_REQUIRE_DEPS === '1') throw new Error(`video-qa tests need ${missing.join(', ')}`);
@@ -69,11 +69,12 @@ function scenario(title, beforeUrl, afterUrl) {
   };
 }
 
-function record(spec, args = []) {
+function record(spec, args = [], env) {
   const dir = mkdtempSync(join(tmpdir(), 'video-qa-test-'));
   writeFileSync(join(dir, 'scenario.json'), JSON.stringify(spec));
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [recorder, join(dir, 'scenario.json'), dir, ...args]);
+    const child = spawn(process.execPath, [recorder, join(dir, 'scenario.json'), dir, ...args],
+      { env: { ...process.env, VIDEO_QA_FREEZE_GATE: 'off', ...env } });
     let stderr = '';
     child.stderr.on('data', (chunk) => { stderr += chunk; });
     child.stdout.resume();
@@ -126,9 +127,17 @@ test('a check failing on BEFORE and passing on AFTER is FIXED, and --full adds t
     assert.equal(run.code, 0, run.stderr);
     assert.equal(run.results.verdict, 'FIXED');
     assert.doesNotMatch(run.stderr, /Stray %/);
-    // Captions sit in a strip below the page; the shareable clips have the same strip but no banner.
+    // Captions are burned over the video (no strip): the clean clip and the captioned clip are both page height.
     const clean = frameHeight(join(run.dir, 'flow-before.mp4'));
-    assert.ok(clean > VIEWPORT.height);
+    assert.equal(clean, VIEWPORT.height);
+    assert.equal(frameHeight(join(run.dir, 'flow-before-captions.mp4')), clean);
+    assert.ok(existsSync(join(run.dir, 'flow-after-captions.mp4')));
+    // The .ass uses the approved style (the 1280x800 values scaled to this 640x360 video) and carries no step numbers or PASS/FAIL words.
+    const ass = readFileSync(join(run.dir, 'before.ass'), 'utf8');
+    assert.match(ass, /Style: Cap,Avenir Next Demi Bold,19,&H00FFFFFF,&H00FFFFFF,&H26000000,&H26000000,0,0,0,0,100,100,0.2,0,3,5,0,2,32,32,13,1/);
+    assert.match(ass, /Dialogue: 0,0:00:00\.\d\d,.*,Cap,,0,0,0,,\S/);
+    assert.doesNotMatch(ass, /Step \d|PASS|FAIL/);
+    assert.ok(run.results.versions.every((v) => Array.isArray(v.freezes)));
     assert.equal(frameHeight(join(run.dir, 'flow-after.mp4')), clean);
     assert.equal(frameHeight(join(run.dir, 'before.mp4')), clean + BANNER_HEIGHT);
     assert.equal(frameHeight(join(run.dir, 'title.mp4')), clean + BANNER_HEIGHT);
@@ -418,7 +427,7 @@ test('human pacing records a working flow through check, hover, type, fill, pres
     ],
   }));
   try {
-    assert.equal(run.code, 0, run.stderr);
+    assert.equal(run.code, 0, run.stderr || JSON.stringify(run.results?.versions.map((v) => [v.freezes, v.frameCheck])));
     assert.equal(run.results.verdict, 'WORKING');
   } finally {
     rmSync(run.dir, { recursive: true, force: true });
@@ -508,7 +517,30 @@ test('a page that turns blank and stays blank is evidence and is kept', { skip }
   });
   try {
     assert.equal(run.code, 1, run.stderr);
-    assert.ok(whiteFrames(join(run.dir, 'flow-after.mp4')) > 10, 'the blank screen was cut');
+    // A cut blank screen leaves none; the kept one shows for the failed check and its hold (the count varies with frame timing).
+    const white = whiteFrames(join(run.dir, 'flow-after.mp4'));
+    assert.ok(white > 3, `the blank screen was cut (${white} white frames)`);
+  } finally {
+    server.close();
+    rmSync(run.dir, { recursive: true, force: true });
+  }
+});
+
+test('a clip that freezes longer than a caption hold is INCOMPLETE, not delivered as proof', { skip }, async () => {
+  const server = await listen((req, res) => res.end('<!doctype html><body style="margin:0;background:#111;color:#fff">Static page'));
+  const run = await record({
+    ...scenario('Frozen', null, null), pace: undefined, trimWaits: false,
+    versions: [{ label: 'AFTER', baseUrl: urlOf(server) }],
+    steps: [
+      { caption: 'Open', action: 'goto', url: '/' },
+      { caption: 'Sit still', action: 'wait', ms: 4500 },
+      { caption: 'See text', action: 'expect_text', text: 'Static page' },
+    ],
+  }, [], { VIDEO_QA_FREEZE_GATE: 'on' });
+  try {
+    assert.equal(run.code, 2, run.stderr);
+    assert.equal(run.results.verdict, 'INCOMPLETE');
+    assert.ok(run.results.versions[0].freezes.some((f) => f > 2.8), JSON.stringify(run.results.versions[0].freezes));
   } finally {
     server.close();
     rmSync(run.dir, { recursive: true, force: true });
