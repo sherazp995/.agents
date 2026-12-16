@@ -67,7 +67,8 @@ import { findActiveSession, findOrCreateSession, setSessionEngineSessionId } fro
 import { continueDirectSession } from './live/direct-router.js'
 import { startDirectThread } from './live/direct-thread.js'
 import { findOpenSessionName, openElsewhere } from './live/open-session.js'
-import type { DirectSessionDependencies } from './live/direct-session.js'
+import { defaultRunClaude, type DirectSessionDependencies } from './live/direct-session.js'
+import { isFreeAccount } from './autonomous/free-model.js'
 import { CANCELLED_TEXT, FolderQuestions, folderGate } from './chat/slack/folder-questions.js'
 import { lazySlackChannelPurpose, lookupChannelFolder } from './chat/slack/channel-folder.js'
 import { projectFolderForChannel } from './projects/store.js'
@@ -756,6 +757,8 @@ async function handleEndInstruction(deps: OrchestratorDeps, event: ChatEvent, th
 // handleChatEvent: the pipeline itself.
 // ---------------------------------------------------------------------------
 
+const DIRECT_OFF = 'Direct sessions are off on this Relay: its default login runs a free model, and they have no approvals.'
+
 export type OrchestratorDeps = {
   readonly pool: Pool
   /** Every outbound send goes through this, per PRE-1: production code always passes an OutboundDispatcher, never a raw ChatAdapter. */
@@ -796,6 +799,8 @@ export type OrchestratorDeps = {
   readonly courierAccounts?: CourierAccounts
   /** Injected for tests; production starts the real `claude` for an answered `direct` request. */
   readonly directSession?: DirectSessionDependencies
+  /** True when direct sessions would run on a free model; they have no guard. */
+  readonly directOff?: () => Promise<boolean>
   /** This laptop's failover name: live chats started here are recorded with it, and ones recorded elsewhere are refused. */
   readonly failoverHost?: string | null
   /** Finds an open `relay codex` chat by its id (src/live/open-codex.ts); injected for tests. */
@@ -1025,6 +1030,10 @@ export async function handleChatEvent(deps: OrchestratorDeps, event: ChatEvent):
   // rather than re-derived. A conversation whose execution model can change
   // halfway through is the one thing a conversation must not be.
   if (session.mode === 'direct' && session.engineSessionId !== null && session.engineCwd !== null) {
+    if ((await deps.directOff?.()) === true) {
+      await dispatcher.perform({ kind: 'post', ref: replyRef, text: DIRECT_OFF })
+      return
+    }
     const reply = await continueDirectSession(
       session.engineCwd,
       session.engineSessionId,
@@ -1514,6 +1523,19 @@ export async function startOrchestrator(
   const capabilities = options.capabilities ?? defaultCapabilities()
   const cancellationRegistry = new CancellationRegistry()
   const autonomousEnabled = options.autonomous?.enabled === true
+  // A direct session is a plain `claude -p` on the default login, with no guard.
+  const freeAccounts = options.autonomous?.free_accounts
+  const directOff = freeAccounts?.length
+    ? async (): Promise<boolean> => isFreeAccount('claude', await readAccountPool(undefined, log), freeAccounts)
+    : undefined
+  const directSession: DirectSessionDependencies | undefined = directOff
+    ? {
+        runClaude: async (args, request) => {
+          if (await directOff()) throw new Error(DIRECT_OFF)
+          return defaultRunClaude(args, request)
+        },
+      }
+    : undefined
 
   // Bound once the runtime exists; an approval click before then has no task to wake.
   let autonomousRuntime: AutonomousRuntime | undefined
@@ -1561,6 +1583,7 @@ export async function startOrchestrator(
     },
     ...(options.failover ? { failover: options.failover } : {}),
     ...(options.inbound ? { inbound: options.inbound } : {}),
+    ...(directSession ? { directSession } : {}),
     ...options.slackAdapterOptions,
   })
 
@@ -1656,6 +1679,8 @@ export async function startOrchestrator(
         folderQuestions,
         failoverHost: options.failover?.host ?? null,
         shell: shellJobs,
+        ...(directSession ? { directSession } : {}),
+        ...(directOff ? { directOff } : {}),
       },
       event,
     )

@@ -25,7 +25,8 @@ import { scanText } from '../repos/secrets-gate.js'
 import { scrubSecrets } from '../secrets/scrubber.js'
 import type { InvocationContext } from '../engine/hook-bridge.js'
 import { describeRemoteWrite } from './describe-write.js'
-import type { ShellWriteAnswer } from './guard.js'
+import { FILE_CHANGE } from './free-model.js'
+import { remoteWrites, type ShellWriteAnswer } from './guard.js'
 import { addNote, inTransaction, type IntakeOutbox, type Lease } from './store.js'
 
 export const OPERATION_STATES = ['requested', 'approved', 'dispatching', 'succeeded', 'failed', 'uncertain', 'skipped', 'cancelled'] as const
@@ -179,7 +180,15 @@ export function newOperationId(): string {
 
 /** How an operation reads on its approval card and in the thread: a plain line for its title, the exact command for its text. */
 export function describeOperation(payload: OperationPayload): { capability: string; tier: RiskTier; title: string; text: string } {
-  return { capability: 'autonomous.remote_write', tier: 'write', title: describeRemoteWrite(payload.command), text: `Run in ${payload.cwd}:\n${payload.command}` }
+  const file = FILE_CHANGE.exec(payload.command)
+  const title = file ? `${file[1]} ${file[2]}` : isLocalChange(payload.command) ? 'Run a shell command' : describeRemoteWrite(payload.command)
+  return { capability: 'autonomous.remote_write', tier: 'write', title, text: `${file ? 'In' : 'Run in'} ${payload.cwd}:\n${payload.command}` }
+}
+
+/** A card only a free-model turn asks for: nothing in it writes to a remote. */
+function isLocalChange(command: string): boolean {
+  const writes = remoteWrites(command)
+  return FILE_CHANGE.test(command) || (Array.isArray(writes) && writes.length === 0)
 }
 
 /**
@@ -204,7 +213,9 @@ export async function offerApprovalInTransaction(
     description: described.title,
     target: operation.payload.command,
     tier: described.tier,
-    escalationReason: 'Every remote write from a Slack chat is approved one command at a time.',
+    escalationReason: isLocalChange(operation.payload.command)
+      ? 'Every command and file change from a free model is approved one at a time.'
+      : 'Every remote write from a Slack chat is approved one command at a time.',
     requiredRoles: approvalRolesFor(deps.approvalPolicy, described.tier),
     timeoutMs: deps.approvalTimeoutMs,
     // Only an owner approves a push or a GitHub write (unless policy.yaml says otherwise), never whoever started the thread.

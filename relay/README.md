@@ -915,6 +915,24 @@ This is a guard, not a sandbox. Bash is allowed so the task can read GitHub and 
 
 ---
 
+## Free models
+
+`autonomous.free_accounts` names the logins that run on a free or untrusted model, by account key (`claude`, `codex` or an `accounts.toml` alias). It is absent by default, which changes nothing. It is read per turn from the login actually chosen, so a fallback to a free login is limited and a normal login is not:
+
+```yaml
+autonomous:
+  enabled: true
+  free_accounts: [claude]
+```
+
+- Every shell command, file write and edit waits for an approval card and runs once.
+- Keys, credentials and env files are refused with no card. For shell commands this reads the command text, so check the card.
+- Read, Glob and one-file Grep run unasked; subagents, skills and MCP tools are off; team members and reminders only read.
+- A free Codex login is never used, and direct sessions are off when the default Claude login is free.
+- A name that no login has limits every login.
+
+---
+
 ## What is actually enforced
 
 Worth reading before you trust it with anything.

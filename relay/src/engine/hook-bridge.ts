@@ -227,6 +227,8 @@ export type InvocationContext = {
   runId: string
   leaseGeneration: number
   assignment?: { id: string; leaseGeneration: number }
+  /** This turn runs on a login in `autonomous.free_accounts`, so the free-model limits apply. */
+  freeModel?: boolean
 }
 
 export type HookDecide = (request: HookDecisionRequest, context: InvocationContext | undefined) => Promise<HookDecisionResult>

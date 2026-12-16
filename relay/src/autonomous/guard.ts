@@ -30,6 +30,7 @@ import { z } from 'zod'
 import type { HookDecisionRequest, HookDecisionResult, InvocationContext } from '../engine/hook-bridge.js'
 import type { KillSwitch } from '../killswitch.js'
 import type { AutonomousTask } from './store.js'
+import { freeModelStep } from './free-model.js'
 import { mayRun, type Assignment } from '../teams/types.js'
 
 export type ShellWriteAnswer = { kind: 'approved' } | { kind: 'pending' } | { kind: 'refused'; reason: string }
@@ -83,6 +84,7 @@ export function createAutonomousGuard(deps: GuardDeps): AutonomousGuard {
       const stale = await staleMember(context, deps)
       if (stale !== undefined) return deny(stale)
     } else if (task.leaseGeneration !== context.leaseGeneration) return deny('this worker was superseded (stale lease generation)')
+    if (context.freeModel === true) return decideFreeModel(context, parsed.data, member || task.readOnly)
     if (task.readOnly) {
       if (writesTempFile(parsed.data.toolName, parsed.data.toolInput) && (await deps.allowsTempFiles?.(task)) === true) {
         return { decision: 'allow', reason: 'a temp file, which this reminder channel allows' }
@@ -115,6 +117,21 @@ export function createAutonomousGuard(deps: GuardDeps): AutonomousGuard {
     return deny(
       `This writes to a remote (${writes.join(', ')}), so it needs the user's approval in the Slack thread first; the card is posted. ` +
         'Stop here and say it is waiting for approval. Once approved you will be told to run the exact same command again.',
+    )
+  }
+
+  async function decideFreeModel(context: InvocationContext, request: z.infer<typeof requestSchema>, readsOnly: boolean): Promise<HookDecisionResult> {
+    const step = freeModelStep(request.toolName, request.toolInput, request.cwd ?? '')
+    if (step.kind === 'decided') return step.result
+    // Reminders and team members have no card to ask with.
+    if (readsOnly) return deny('this worker may only read: it has no approval card for commands or file changes.')
+    if (request.toolName === 'Bash' && runsRelayUi(step.command)) return deny('relay ui makes an owner login link for the setup page; agents may not run it.')
+    const answer = await deps.requestShellWrite(context, { command: step.command, cwd: step.cwd })
+    if (answer.kind === 'approved') return { decision: 'allow', reason: 'approved in the Slack thread' }
+    if (answer.kind === 'refused') return deny(answer.reason)
+    return deny(
+      "This needs the user's approval in the Slack thread first; the card is posted. " +
+        'Stop here and say it is waiting for approval. Once approved you will be told to run the exact same call again.',
     )
   }
 

@@ -117,7 +117,7 @@ export function readsAsResumeRejection(stdout: string, stderr: string): boolean 
   return /No conversation found with session ID/i.test(`${stdout}\n${stderr}`)
 }
 
-async function defaultRunClaude(
+export async function defaultRunClaude(
   args: readonly string[],
   request: DirectSessionRequest,
 ): Promise<{ stdout: string; stderr: string; code: number | null; timedOut: boolean }> {

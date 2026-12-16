@@ -174,6 +174,7 @@ export async function startAutonomousRuntime(options: AutonomousRuntimeOptions):
     // Proven by `relay doctor` on this account and this codex version; anything else is not used.
     isCodexEligible: async (account: Account) => isProvenEligible(await readCodexEligibility(relayHome), account.key, await installedCodexVersion),
     turnTimeoutMs: config.turn_wall_clock_ms,
+    ...(config.free_accounts ? { freeAccounts: config.free_accounts } : {}),
     maxResumeTranscriptBytes: config.max_resume_transcript_bytes,
     issueToken: (context) => bridge.issueToken(context),
     revokeToken: (token) => bridge.revokeToken(token),
@@ -358,15 +359,18 @@ export function buildSpawnPlan(setup: SpawnSetup, params: SpawnPlanParams, resol
   // A member works in its worktree; a task's chat folder is set at intake, the home folder only for one created before that.
   const cwd = turnCwd(context, subject)
   const brief = subject.brief ?? WORKER_BRIEF
-  const flags = { ...(params.resume !== undefined ? { resume: params.resume } : {}), ...(subject.model !== null ? { model: subject.model } : {}), ...(subject.noMcp ? { noMcp: true } : {}) }
+  const flags = { ...(params.resume !== undefined ? { resume: params.resume } : {}), ...(subject.model !== null ? { model: subject.model } : {}), ...(subject.noMcp || params.freeModel === true ? { noMcp: true } : {}) }
   const readOnly = context.task.readOnly
   // runTurnOnPool binds a read-only task to Claude; this refuses a plan that would lift it anyway.
   if (readOnly && (account.client !== 'claude' || !subject.noMcp)) throw new Error('a read-only task only runs on Claude with no MCP servers')
+  const freeModel = params.freeModel === true
+  // Codex hooks only see its shell, so its file changes would run unasked.
+  if (freeModel && account.client !== 'claude') throw new Error('a free-model turn only runs on Claude')
   if (account.client === 'claude') {
     return {
       bin: setup.claudeBin,
       // Only a turn that takes messages mid-turn needs to hear which ones the chat read.
-      args: buildClaudeArgs({ brief, settingsJson: buildClaudeSettings({ hookCommand: setup.hookCommand, allTools: readOnly }), ...flags, ...(context.inbox ? { replayInput: true } : {}) }),
+      args: buildClaudeArgs({ brief, settingsJson: buildClaudeSettings({ hookCommand: setup.hookCommand, allTools: readOnly || freeModel }), ...flags, ...(context.inbox ? { replayInput: true } : {}) }),
       input: claudeUserLine(context.prompt),
       cwd,
       env,

@@ -20,6 +20,7 @@ import type { InvocationContext } from '../engine/hook-bridge.js'
 import type { ChatSync, RestoreResult } from '../failover/chats.js'
 import { createRun, finishRun, startRun } from '../runs/store.js'
 import { chooseAccount, COOLDOWN_MS, orderForSubject, type Account, type AccountClient, type CooldownStore } from './accounts.js'
+import { isFreeAccount } from './free-model.js'
 import { chatTranscriptPath } from './prompt.js'
 import type { TurnRequestContext, TurnResult } from './scheduler.js'
 import { runWorkerTurn, type HandedReply, type TurnOutcome, type TurnRequest } from './worker.js'
@@ -91,6 +92,8 @@ export type SpawnPlanParams = {
   account: Account
   hookToken: string
   resume: string | undefined
+  /** The chosen login is a free one: Claude only, no MCP servers, every tool guarded. */
+  freeModel?: boolean
 }
 
 export type TurnRunnerDeps = {
@@ -99,6 +102,8 @@ export type TurnRunnerDeps = {
   cooldowns: CooldownStore
   isCodexEligible: (account: Account) => Promise<boolean>
   turnTimeoutMs: number
+  /** `autonomous.free_accounts`: turns on these logins are limited. */
+  freeAccounts?: readonly string[]
   maxResumeTranscriptBytes?: number
   issueToken: (context: InvocationContext) => string
   revokeToken: (token: string) => void
@@ -157,7 +162,9 @@ export async function runTurnOnPool(deps: TurnRunnerDeps, context: TurnRequestCo
   // The account holding the session goes first, so a resume stays possible.
   const ordered = orderForSubject(pool, subject)
   const owner = ordered.find((account) => account.key === subject.accountKey)
-  const accounts = owner ? [owner, ...ordered.filter((account) => account !== owner)] : ordered
+  const free = (account: Account): boolean => isFreeAccount(account.key, pool, deps.freeAccounts)
+  // The guard only covers Claude, so a free Codex login is never used.
+  const accounts = (owner ? [owner, ...ordered.filter((account) => account !== owner)] : ordered).filter((account) => account.client !== 'codex' || !free(account))
   const notes: string[] = []
   const tried: string[] = []
 
@@ -174,7 +181,7 @@ export async function runTurnOnPool(deps: TurnRunnerDeps, context: TurnRequestCo
       notes.push(`Continuing on ${account.key} (${account.client}); ${subject.accountKey} is not available.`)
     }
 
-    const result = await invokeOnce(deps, withSentSoFar(context), subject, account)
+    const result = await invokeOnce(deps, withSentSoFar(context), subject, account, free(account))
     if (result.outcome.kind === 'account_blocked') {
       await deps.cooldowns.coolDown(account.key, Date.now() + COOLDOWN_MS[result.outcome.reason])
       notes.push(`${account.key} is blocked (${result.outcome.reason.replace('_', ' ')}); trying the next account.`)
@@ -195,7 +202,7 @@ function withSentSoFar(context: TurnRequestContext): TurnRequestContext {
 type InvokeResult = { outcome: TurnOutcome; runId: string }
 
 /** One turn on one account, recorded as a run. */
-async function invokeOnce(deps: TurnRunnerDeps, context: TurnRequestContext, subject: TurnSubject, account: Account): Promise<InvokeResult> {
+async function invokeOnce(deps: TurnRunnerDeps, context: TurnRequestContext, subject: TurnSubject, account: Account, freeModel: boolean): Promise<InvokeResult> {
   const { task } = context
   const run = await createRun(deps.pool, { workspaceId: task.workspaceId, sessionId: task.sessionId, principalId: task.requesterPrincipalId })
   const token = deps.issueToken({
@@ -204,6 +211,7 @@ async function invokeOnce(deps: TurnRunnerDeps, context: TurnRequestContext, sub
     runId: run.id,
     leaseGeneration: context.lease.generation,
     ...(subject.assignment ? { assignment: { ...subject.assignment } } : {}),
+    ...(freeModel ? { freeModel } : {}),
   })
   let outcome: TurnOutcome
   let plan: SpawnPlan | undefined
@@ -218,7 +226,7 @@ async function invokeOnce(deps: TurnRunnerDeps, context: TurnRequestContext, sub
     const resume = rotated ? undefined : resumable
     // A turn that cannot resume its own session needs the thread so far: a fresh session, or the taken-over chat after another session's turns.
     const fresh = resume !== subject.engineSessionId && context.freshPrompt ? { ...context, prompt: `${rotated ? `${ROTATED_NOTE}\n\n` : ''}${await context.freshPrompt()}` } : context
-    const planned = await deps.spawnPlan({ context: fresh, subject, account, hookToken: token, resume })
+    const planned = await deps.spawnPlan({ context: fresh, subject, account, hookToken: token, ...(freeModel ? { freeModel } : {}), resume })
     if ('kind' in planned) {
       // Nothing ran; the messages stay pending and the scheduler retries (README, "Envs for Relay's sessions").
       await finishRun(deps.pool, run.id, 'cancel').catch(() => undefined)

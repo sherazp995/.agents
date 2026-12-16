@@ -111,6 +111,24 @@ describe('turn runner', () => {
     expect(await runStates(ctx.task.id)).toEqual(['failed', 'succeeded'])
   })
 
+  it('limits only the turn that falls back to a free login, and never uses a free codex one', async () => {
+    const free: Account = { key: 'free', client: 'claude', configDir: '/h/.claude-free', env: {} }
+    const issued: unknown[] = []
+    const { d, plans } = deps([() => ({ kind: 'account_blocked', reason: 'usage_limit', stderrTail: '' }), () => REPLY], {
+      readAccounts: async () => [CLAUDE, free, CODEX],
+      freeAccounts: ['free', 'codex1'],
+      issueToken: (context) => (issued.push(context.freeModel), 'token'),
+    })
+
+    const result = await runTurnOnPool(d, await context())
+
+    expect(result).toMatchObject({ accountKey: 'free' })
+    expect(issued).toEqual([undefined, true])
+    expect(plans.map((plan) => plan.freeModel)).toEqual([undefined, true])
+    d.cooldowns.coolDown('free', Date.now() + 60_000)
+    expect(await runTurnOnPool(d, await context())).toMatchObject({ kind: 'no_account' })
+  })
+
   it("repeats the messages sent into a blocked attempt in the fallback account's prompt", async () => {
     const ctx = await context()
     let sent = ''

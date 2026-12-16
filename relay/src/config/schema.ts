@@ -316,6 +316,9 @@ export const relayConfigSchema = z
           turn_wall_clock_ms: z.number().int().positive().default(60 * 60 * 1000),
           approval_timeout_ms: z.number().int().positive().default(24 * 60 * 60 * 1000),
           max_resume_transcript_bytes: z.number().int().nonnegative().default(3 * 1024 * 1024),
+          // Logins that run on a free or untrusted model, by account key (claude, codex or an
+          // accounts.toml alias): their turns are limited (src/autonomous/free-model.ts). Absent means none.
+          free_accounts: z.array(z.string().trim().min(1)).optional(),
         })
         .strict()
         .optional(),

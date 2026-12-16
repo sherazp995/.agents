@@ -101,6 +101,17 @@ describe("Stop's cleanup", () => {
   })
 })
 
+describe('the spawn plan for a free-model turn', () => {
+  it('guards every tool with no MCP servers, only for that turn, and never plans codex', () => {
+    const free = buildSpawnPlan(SETUP, { ...params(CLAUDE), freeModel: true })
+    expect(free.args).toEqual(expect.arrayContaining(['--strict-mcp-config', '--settings', buildClaudeSettings({ hookCommand: 'hook', allTools: true })]))
+    const normal = buildSpawnPlan(SETUP, params(CLAUDE))
+    expect(normal.args).toEqual(expect.arrayContaining(['--settings', buildClaudeSettings({ hookCommand: 'hook' })]))
+    expect(normal.args).not.toContain('--strict-mcp-config')
+    expect(() => buildSpawnPlan(SETUP, { ...params({ ...CLAUDE, client: 'codex' }), freeModel: true })).toThrow('only runs on Claude')
+  })
+})
+
 describe("the spawn plan for a reminder's read-only task", () => {
   const readOnly = { ...task, readOnly: true } as AutonomousTask
   const readOnlyParams = (account: Account, subject: TurnSubject = { ...taskSubject(readOnly), client: 'claude', noMcp: true }): SpawnPlanParams => ({

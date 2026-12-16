@@ -71,6 +71,11 @@ function untrustedMrkdwn(text: string): string {
   return scrubSecrets(text).replaceAll('`', "'")
 }
 
+/** An operation as it will run: `<...>` is not read as Slack markup, and only a code fence is rewritten. */
+function exactText(text: string): string {
+  return scrubSecrets(text).replaceAll('```', "'''").replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+}
+
 function codeBlock(text: string): string {
   return `\`\`\`${untrustedMrkdwn(text)}\`\`\``
 }
@@ -128,7 +133,7 @@ export function renderApprovalCard(fields: ApprovalCardFields): RenderedCard {
       ],
     },
     mrkdwnSection(`*What it will do:*\n${description}`),
-    mrkdwnSection(`*Exact target:*\n\`${target}\``),
+    mrkdwnSection(`*Exact target:*\n\`${fields.kind === 'remote_write' ? exactText(fields.target) : target}\``),
   ]
 
   if (fields.screenshotUrl) {
@@ -153,7 +158,7 @@ export function renderApprovalCard(fields: ApprovalCardFields): RenderedCard {
   }
 
   if (fields.operation) {
-    blocks.push(mrkdwnSection(`*Operation (${untrustedMrkdwn(fields.operation.kind)}):*\n${codeBlock(fields.operation.text)}`))
+    blocks.push(mrkdwnSection(`*Operation (${untrustedMrkdwn(fields.operation.kind)}):*\n\`\`\`${exactText(fields.operation.text)}\`\`\``))
   }
 
   if (fields.requiresTypedConfirmation) {
