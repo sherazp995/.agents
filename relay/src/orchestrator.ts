@@ -26,7 +26,7 @@
 
 import { readAccountPool, RedisCooldownStore } from './autonomous/accounts.js'
 import { loadNames } from './chat/slack/directory-store.js'
-import { nameLegend, senderLabel, withNames } from './chat/slack/directory-text.js'
+import { withNameLegend } from './chat/slack/directory-text.js'
 import { createSlackDirectory, slackDirectoryClient } from './chat/slack/directory-sync.js'
 import { routeReminder } from './reminder-route.js'
 import { startAutonomousRuntime, type AutonomousRuntime, type AutonomousRuntimeOptions } from './autonomous/runtime.js'
@@ -352,21 +352,10 @@ export async function createProductionSlackAdapter(
   return { adapter, workspaceId: resolvedWorkspaceId }
 }
 
-/**
- * A thread message for an open chat. `queued` (Codex) keeps the text as sent
- * with the names listed after it; `courier` wraps the whole message as
- * untrusted data already, so names go in the text. Names that cannot be read
- * leave the message as Slack sent it.
- */
-async function namedMessage(pool: Pool, event: ChatEvent): Promise<{ queued: string; courier: { body: string; senderLabel: string } }> {
+/** A thread message for an open chat, Claude or Codex; names that cannot be read leave it as Slack sent it. */
+async function namedMessage(pool: Pool, event: ChatEvent): Promise<string> {
   const names = await loadNames(pool, event.workspaceId).catch(() => undefined)
-  const text = unwrapForAudit(event.text)
-  const legend = nameLegend(text, names, event.principalId ?? undefined)
-  const sender = event.principalId === null ? undefined : senderLabel(names, event.principalId)
-  return {
-    queued: legend === null ? text : `${text}\n\n${legend}`,
-    courier: { body: withNames(text, names), senderLabel: sender === undefined || sender === event.principalId ? 'your operator' : sender },
-  }
+  return withNameLegend(unwrapForAudit(event.text), names, event.principalId ?? undefined)
 }
 
 /** The live Bolt app with the failover router in front of it, reading the same two tokens SlackAdapter.create reads. */
@@ -1166,7 +1155,7 @@ export async function handleChatEvent(deps: OrchestratorDeps, event: ChatEvent):
           const delivery =
             chat === null || deps.codexDelivery === undefined
               ? ({ outcome: 'not_delivered', reason: 'the chat is not open' } as const)
-              : await deliverToCodexChat(chat, codexQueueText({ messageId, body: (await namedMessage(pool, event)).queued, replyCommand: buildReplyCommand(replyRef) }), messageId, {
+              : await deliverToCodexChat(chat, codexQueueText({ messageId, body: await namedMessage(pool, event), replyCommand: buildReplyCommand(replyRef) }), messageId, {
                   ...deps.codexDelivery,
                   isOpen: async () => (await codexChat(chat.chatId)) !== null,
                 })
@@ -1208,7 +1197,8 @@ export async function handleChatEvent(deps: OrchestratorDeps, event: ChatEvent):
                   targetCwd: session.engineCwd,
                   ...(session.courierTarget !== null ? { targetPeer: session.courierTarget } : {}),
                   ...(openName !== null ? { targetName: openName } : {}),
-                  ...(await namedMessage(pool, event)).courier,
+                  body: await namedMessage(pool, event),
+                  senderLabel: 'your operator',
                   // The SAME builder `relay live drain` uses, so the command
                   // a pushed session is told to run cannot differ from the
                   // one a drained session is told to run.

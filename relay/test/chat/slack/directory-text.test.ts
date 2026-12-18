@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { senderLabel, slackContext, withNames, withoutBroadcasts, withoutBroadcastsDeep, type Names } from '../../../src/chat/slack/directory-text.js'
+import { senderLabel, slackContext, withNameLegend, withNames, withoutBroadcasts, withoutBroadcastsDeep, type Names } from '../../../src/chat/slack/directory-text.js'
 import { buildTurnPrompt, renderNewMessages } from '../../../src/autonomous/prompt.js'
 import { renderThreadHistory } from '../../../src/autonomous/thread-history.js'
 
@@ -31,6 +31,26 @@ describe('Slack names in a chat', () => {
     expect(prompt).toContain('from @Ali U9 <@U1>')
     expect(prompt).not.toContain('prn_1')
     expect(slackContext(undefined, 'C1')).toBeNull()
+  })
+
+  it('tells a chat it is in a DM and with whom, instead of leaving it to pick a channel', () => {
+    const dm = { ...event, ref: { channel: 'D1', message: '1.1' } }
+    const prompt = buildTurnPrompt({ pendingEvents: [dm], files: [], chatSessionId: null, chatCwd: null }, [], null, names)
+    expect(prompt).toContain('a direct message, not a channel: only you and the person writing to you are in it.\nThe person in it: <relay:untrusted-data>"@Ali U9 <@U1>"')
+    expect(prompt).not.toContain('with these members')
+    expect(slackContext(names, 'D1', 'prn_1')?.replace(/<relay:untrusted-data>.*?<\/relay:untrusted-data>/gs, '')).not.toContain('Ali')
+  })
+
+  it('keeps the DM note when the saved names cannot be read', () => {
+    expect(slackContext(undefined, 'D1', 'prn_1')).toContain('a direct message, not a channel')
+  })
+
+  it('gives an open chat the message as sent and every Slack name only inside untrusted data', () => {
+    const text = withNameLegend('<@UBOT> ask <@U1> in <#C1>', names, 'prn_1')
+    expect(text.startsWith('<@UBOT> ask <@U1> in <#C1>\n\nSlack names: <relay:untrusted-data>')).toBe(true)
+    expect(text).toContain('sent by @Ali U9 <@U1>')
+    expect(text.replace(/<relay:untrusted-data>.*?<\/relay:untrusted-data>/gs, '')).not.toMatch(/Ali|cohabit/)
+    expect(withNameLegend('hello', undefined)).toBe('hello')
   })
 
   it('names a message sent into a running turn', () => {

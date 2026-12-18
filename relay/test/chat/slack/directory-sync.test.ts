@@ -112,12 +112,15 @@ describe('Slack directory', () => {
     await directory(fakeSlack().client).refresh()
     const who = (wanted?: string, workspace = workspaceId) => runLiveWho({ pool, workspaceId: workspace, ...(wanted ? { channel: wanted } : {}) })
 
-    expect(await who()).toBe('#cohabit <#C1> (2 members)')
-    expect(await who('#Cohabit')).toBe('#cohabit <#C1> (private)\nDescription: work\nFolder: none\nMembers: @Ali <@U1>, @Relay (you) <@UBOT>')
+    const block = (text: string) => `<relay:untrusted-data>${JSON.stringify(text)}</relay:untrusted-data>`
+    expect(await who()).toBe(block('#cohabit <#C1> (2 members)'))
+    expect(await who('#Cohabit')).toBe(block('#cohabit <#C1> (private)\nDescription: work\nFolder: none\nMembers: @Ali <@U1>, @Relay (you) <@UBOT>'))
     expect(await who('<#C1|cohabit>')).toBe(await who('C1'))
     expect(await who('#nope')).toContain('Relay is in no channel called #nope')
     await publishChannel(pool, workspaceId, { ...channel, id: 'C2' }, [], await databaseNow(pool))
-    expect(await who('cohabit')).toContain('More than one channel matches')
+    const several = await who('cohabit')
+    expect(several).toContain('More than one channel matches')
+    expect(several.replace(/<relay:untrusted-data>.*?<\/relay:untrusted-data>/gs, '')).not.toContain('#cohabit')
     expect(await who('cohabit', await resolveWorkspaceId(pool, 'slack', `T_${randomUUID()}`))).toContain('no channel called')
   })
 

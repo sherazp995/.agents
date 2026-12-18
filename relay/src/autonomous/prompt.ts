@@ -55,7 +55,7 @@ export function buildTurnPrompt(
   threadHistory: string | null = null,
   names?: Names,
 ): string {
-  const context = slackContext(names, task.pendingEvents[0]?.ref.channel)
+  const context = slackContext(names, task.pendingEvents[0]?.ref.channel, task.pendingEvents[0]?.principalId)
   const parts: string[] = context === null ? [...notes] : [context, ...notes]
   // Only a fresh session gets the history; one that cannot resume the taken-over chat reads its transcript instead.
   if (threadHistory !== null && task.chatSessionId !== null && task.chatCwd !== null) {

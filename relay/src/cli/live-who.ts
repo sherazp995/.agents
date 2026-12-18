@@ -4,6 +4,7 @@
  */
 
 import type { Pool } from 'pg'
+import { renderForModel, wrapUntrusted } from '../agent/untrusted.js'
 import { firstFolderPath } from '../chat/slack/channel-folder.js'
 import { loadNames } from '../chat/slack/directory-store.js'
 import { channelLabel, personLabel, type Channel } from '../chat/slack/directory-text.js'
@@ -14,22 +15,27 @@ export async function runLiveWho(params: { pool: Pool; workspaceId: string; chan
   const channels = [...names.channels.values()]
   if (params.channel === undefined) {
     if (channels.length === 0) return 'No channels saved yet. Relay saves them when it starts and when it is added to one.'
-    return channels.map((channel) => `${channelLabel(names, channel.id)} (${channel.members.length} members)`).join('\n')
+    return fromSlack(channels.map((channel) => `${channelLabel(names, channel.id)} (${channel.members.length} members)`))
   }
 
   const matches = matching(channels, params.channel)
   const [channel] = matches
   if (channel === undefined) return `Relay is in no channel called ${params.channel}. Run \`relay live who\` for the list.`
-  if (matches.length > 1) return `More than one channel matches ${params.channel}; use an id:\n${matches.map((match) => channelLabel(names, match.id)).join('\n')}`
+  if (matches.length > 1) return `More than one channel matches ${params.channel}; use an id:\n${fromSlack(matches.map((match) => channelLabel(names, match.id)))}`
 
   const project = await storedChannelFolder(params.pool, params.workspaceId, channel.id)
   const folder = project?.folder ?? firstFolderPath(channel.purpose)
-  return [
+  return fromSlack([
     `${channelLabel(names, channel.id)}${channel.isPrivate ? ' (private)' : ''}`,
     `Description: ${channel.purpose === '' ? 'none' : channel.purpose}`,
     `Folder: ${folder ?? 'none'}`,
     `Members: ${channel.members.map((id) => personLabel(names, id)).join(', ') || 'none saved'}`,
-  ].join('\n')
+  ])
+}
+
+/** Names and descriptions are set by anyone in Slack, and a chat reads this output. */
+function fromSlack(lines: readonly string[]): string {
+  return renderForModel(wrapUntrusted(lines.join('\n')))
 }
 
 /** By id, `<#id>` or name, with or without the leading "#". */

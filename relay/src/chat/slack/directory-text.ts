@@ -68,20 +68,34 @@ export function nameLegend(text: string, names: Names | undefined, senderPrincip
   return lines.length === 0 ? null : `Slack names: ${renderForModel(wrapUntrusted(lines.join('; ')))}`
 }
 
+/** A thread message as an open terminal chat gets it: as sent, with the names it refers to listed after it. */
+export function withNameLegend(text: string, names: Names | undefined, senderPrincipalId?: string): string {
+  const legend = nameLegend(text, names, senderPrincipalId)
+  return legend === null ? text : `${text}\n\n${legend}`
+}
+
 /** What a chat is told about itself and the channel it is answering in. */
-export function slackContext(names: Names | undefined, channelId: string | undefined): string | null {
-  if (names?.self === undefined) return null
-  const lines = [
-    `In this Slack workspace you are Relay and your user id is ${names.self}: a message containing <@${names.self}> is addressed to you.`,
-    'To mention a person write <@USER_ID>, and a channel <#CHANNEL_ID>, exactly in that form; a typed "@name" notifies nobody. Mention someone when you need them to see or answer something. `relay live who` lists your channels and their members.',
-  ]
-  const channel = channelId === undefined ? undefined : names.channels.get(channelId)
-  if (channel !== undefined) {
+export function slackContext(names: Names | undefined, channelId: string | undefined, senderPrincipalId?: string): string | null {
+  const lines: string[] = []
+  if (names?.self !== undefined) {
+    lines.push(
+      `In this Slack workspace you are Relay and your user id is ${names.self}: a message containing <@${names.self}> is addressed to you.`,
+      'To mention a person write <@USER_ID>, and a channel <#CHANNEL_ID>, exactly in that form; a typed "@name" notifies nobody. Mention someone when you need them to see or answer something. `relay live who` lists your channels and their members.',
+    )
+  }
+  // A DM has no member list to save, so say what it is, saved names or not: asked about "this channel", a chat must not pick one.
+  if (channelId?.startsWith('D')) {
+    const sender = senderPrincipalId === undefined ? undefined : senderLabel(names, senderPrincipalId)
+    const who = sender === undefined || sender === senderPrincipalId ? '' : `\nThe person in it: ${renderForModel(wrapUntrusted(sender))}`
+    lines.push(`This conversation is a direct message, not a channel: only you and the person writing to you are in it.${who}`)
+  }
+  const channel = channelId === undefined ? undefined : names?.channels.get(channelId)
+  if (names !== undefined && channel !== undefined) {
     const shown = channel.members.slice(0, MAX_MEMBERS).map((id) => personLabel(names, id))
     const more = channel.members.length > shown.length ? ` and ${channel.members.length - shown.length} more` : ''
     lines.push(`This conversation is in the channel below, with these members:\n${renderForModel(wrapUntrusted(`${channelLabel(names, channel.id)}: ${shown.join(', ')}${more}`))}`)
   }
-  return lines.join('\n')
+  return lines.length === 0 ? null : lines.join('\n')
 }
 
 /** `<!channel>`, `<!here>`, `<!everyone>` and user groups become plain words that ping nobody. */
