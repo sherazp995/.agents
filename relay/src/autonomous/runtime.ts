@@ -45,6 +45,8 @@ import { routeAutonomousEvent } from './router.js'
 import { TEAM_PROPOSAL_PATH, teamProposalRoute } from './team-proposal-route.js'
 import { createScheduler, killWorkerGroup, pauseAutonomousTask, stopAutonomousTask, type Scheduler } from './scheduler.js'
 import { leaseOwnerName, loadTask, loadTaskBySession, pinReminderTask, updateTask, wakeTask, type AutonomousTask, type Lease } from './store.js'
+import { loadNames } from '../chat/slack/directory-store.js'
+import type { Names } from '../chat/slack/directory-text.js'
 import { renderThreadHistory, slackThreadReplies } from './thread-history.js'
 import { runTurnOnPool, turnCwd, type SpawnPlan, type SpawnPlanParams, type SpawnRefusal, type TurnRunnerDeps } from './turn-runner.js'
 import { defaultPersonasDir } from '../projects/persona-files.js'
@@ -185,6 +187,11 @@ export async function startAutonomousRuntime(options: AutonomousRuntimeOptions):
 
   // --- the scheduler -------------------------------------------------------------
   const threadReplies = slackThreadReplies(botToken)
+  const names = (): Promise<Names | undefined> =>
+    loadNames(pool, workspaceId).catch((error: unknown) => {
+      log.warn({ err: error }, 'could not read the saved Slack names')
+      return undefined
+    })
   const team = createTeamScheduler({
     pool,
     workspaceId,
@@ -227,10 +234,11 @@ export async function startAutonomousRuntime(options: AutonomousRuntimeOptions):
         mkdirSync(inboxDir, { recursive: true, mode: 0o700 })
         return downloadTaskFiles(pool, task, lease, { fetch: globalThis.fetch as never, botToken, inboxDir })
       },
+      names,
       async threadHistory(task, beforeTs) {
         try {
           const reply = await replyRef(task)
-          return renderThreadHistory(await threadReplies(reply.channel, reply.thread ?? ''), beforeTs)
+          return renderThreadHistory(await threadReplies(reply.channel, reply.thread ?? ''), beforeTs, await names())
         } catch (error) {
           // A thread that cannot be read leaves the worker with the new messages only.
           log.warn({ err: error, taskId: task.id }, 'could not read the Slack thread for a fresh session')
@@ -245,7 +253,7 @@ export async function startAutonomousRuntime(options: AutonomousRuntimeOptions):
         const replyCommand = buildReplyCommand(await replyRef(task))
         // The courier takes the first Claude login that is not cooling down; only a blocked login moves on (src/live/courier.ts).
         const outcome = await deliverViaCourier(
-          { targetCwd: await localPath(task.chatCwd), targetName: name, body: text, replyCommand, senderLabel: 'your operator' },
+          { targetCwd: await localPath(task.chatCwd), targetName: name, body: text, replyCommand, senderLabel: 'the Slack thread' },
           { accounts: { readAccounts: turnDeps.readAccounts, cooldowns: turnDeps.cooldowns }, log },
         )
         if (outcome.outcome === 'delivered') {

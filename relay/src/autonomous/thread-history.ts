@@ -9,6 +9,7 @@
  */
 
 import { WebClient } from '@slack/web-api'
+import { personLabel, withNames, type Names } from '../chat/slack/directory-text.js'
 import { withoutExtensionLines } from './extension-token.js'
 
 export type ThreadMessage = { ts: string; text: string; user?: string; bot: boolean }
@@ -36,11 +37,19 @@ export function slackThreadReplies(botToken: string): FetchThreadReplies {
 }
 
 /** The messages before `beforeTs` (the first one the worker gets anyway), newest kept when trimmed with a first line saying how many were left out, without extension token or profile words; null when there are none. */
-export function renderThreadHistory(messages: readonly ThreadMessage[], beforeTs: string | null): string | null {
+export function renderThreadHistory(messages: readonly ThreadMessage[], beforeTs: string | null, names?: Names): string | null {
   const earlier = messages.filter((message) => beforeTs === null || Number(message.ts) < Number(beforeTs))
-  const lines = earlier.slice(-MAX_MESSAGES).map((message) => `- ${message.bot ? 'relay (you)' : (message.user ?? 'someone')}: ${withoutExtensionLines(message.text)}`)
+  const lines = earlier.slice(-MAX_MESSAGES).map((message) => `- ${author(message, names)}: ${withNames(withoutExtensionLines(message.text), names)}`)
   while (lines.length > 1 && lines.join('\n').length > MAX_CHARS) lines.shift()
   const left = earlier.length - lines.length
   if (left > 0) lines.unshift(`(${left} earlier message${left === 1 ? '' : 's'} in this thread not shown)`)
   return lines.length === 0 ? null : lines.join('\n')
+}
+
+/** Relay itself, another bot, or the person, by name when the directory has one. */
+function author(message: ThreadMessage, names: Names | undefined): string {
+  if (names?.self === undefined) return message.bot ? 'relay (you)' : (message.user ?? 'someone')
+  if (message.user === names.self) return 'relay (you)'
+  if (message.user !== undefined) return personLabel(names, message.user)
+  return message.bot ? 'another bot' : 'someone'
 }

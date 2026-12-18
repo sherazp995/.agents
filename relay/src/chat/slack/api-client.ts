@@ -9,6 +9,7 @@ import { ErrorCode, WebClient } from '@slack/web-api'
 import { CONFIRM_MODAL_BLOCK_ID, CONFIRM_MODAL_CALLBACK_ID, EDIT_MODAL_BLOCK_ID, EDIT_MODAL_CALLBACK_ID } from '../../approvals/blockkit.js'
 import { EnvelopeNotSavedError, type InboundRouter, type ProcessEnvelope, type ReceivedEnvelope } from '../../failover/route.js'
 import { SecretNotFoundError } from '../../secrets/provider.js'
+import { withoutBroadcasts, withoutBroadcastsDeep } from './directory-text.js'
 import type { SecretProvider } from '../../secrets/provider.js'
 import { TransportError } from '../outbox.js'
 import { SHELL_PASSWORD_BLOCK_ID, SHELL_PASSWORD_CALLBACK_ID, SHELL_PASSWORD_GENERIC_ERROR } from './shell-password.js'
@@ -238,9 +239,9 @@ export function createLiveSlackApiClient(botToken: string): SlackApiClient {
     async postMessage(args) {
       const result = await client.chat.postMessage({
         channel: args.channel,
-        text: args.text,
+        text: withoutBroadcasts(args.text),
         ...(args.thread !== undefined ? { thread_ts: args.thread } : {}),
-        ...(args.blocks !== undefined ? { blocks: args.blocks } : {}),
+        ...(args.blocks !== undefined ? { blocks: withoutBroadcastsDeep(args.blocks) } : {}),
       })
       const ts = typeof result.ts === 'string' ? result.ts : undefined
       if (!ts) throw new Error('SlackAdapter: chat.postMessage did not return a ts')
@@ -251,8 +252,8 @@ export function createLiveSlackApiClient(botToken: string): SlackApiClient {
       const result = await client.chat.update({
         channel: args.channel,
         ts: args.ts,
-        text: args.text,
-        ...(args.blocks !== undefined ? { blocks: args.blocks } : {}),
+        text: withoutBroadcasts(args.text),
+        ...(args.blocks !== undefined ? { blocks: withoutBroadcastsDeep(args.blocks) } : {}),
       })
       const ts = typeof result.ts === 'string' ? result.ts : undefined
       if (!ts) throw new Error('SlackAdapter: chat.update did not return a ts')
@@ -269,7 +270,7 @@ export function createLiveSlackApiClient(botToken: string): SlackApiClient {
         filename: args.filename,
         file: Buffer.from(args.bytes),
       }
-      if (args.comment !== undefined) params.initial_comment = args.comment
+      if (args.comment !== undefined) params.initial_comment = withoutBroadcasts(args.comment)
       if (args.thread !== undefined) params.thread_ts = args.thread
       await client.files.uploadV2(params as unknown as Parameters<typeof client.files.uploadV2>[0])
     },

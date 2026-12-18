@@ -43,6 +43,7 @@ oauth_config:
       - groups:history
       - channels:read
       - groups:read
+      - users:read
       - files:read
       - files:write
       - reactions:read
@@ -55,6 +56,10 @@ settings:
       - message.im
       - message.channels
       - message.groups
+      - member_joined_channel
+      - member_left_channel
+      - channel_left
+      - group_left
   interactivity:
     is_enabled: true
   org_deploy_enabled: false

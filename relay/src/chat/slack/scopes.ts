@@ -8,7 +8,7 @@
  *
  * Deliberately excludes every workspace wide read scope, per FR-SLA-5: no
  * search:read, no users:read.email. Relay only ever sees the channels it is
- * invited to plus its own DMs.
+ * invited to plus its own DMs. users:read gives names only, never addresses.
  */
 export const SLACK_BOT_SCOPES = [
   'app_mentions:read',
@@ -23,6 +23,9 @@ export const SLACK_BOT_SCOPES = [
   // descriptions), never message content outside channels Relay is in.
   'channels:read',
   'groups:read',
+  // users.info, for the names of the people in those channels
+  // (src/chat/slack/directory-sync.ts).
+  'users:read',
   'files:read',
   'files:write',
   'reactions:read',

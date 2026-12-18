@@ -1,5 +1,6 @@
 // A Slack reply in a thread linked to a `relay codex` chat (tmp/plans/agents-main-relay-codex-parity.md):
 // queued into the open chat with `codex queue`, or answered once by Relay's own loop when it cannot be.
+import { databaseNow, savePerson } from '../src/chat/slack/directory-store.js'
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -180,6 +181,19 @@ describeDb('a Slack reply to a relay codex chat', () => {
     expect(t.calls[0]?.args[3]).toContain('relay live say --channel')
     expect(await t.messages()).toEqual([{ claimed: true, body: '' }])
     expect(t.routed).toEqual([])
+  })
+
+  it('names the sender and the mentioned people after the message, inside untrusted data', async () => {
+    const t = await linkedThread()
+    await savePerson(pool, t.workspaceId, { id: 'U2', name: 'Sara', isBot: false }, await databaseNow(pool))
+
+    await savePerson(pool, t.workspaceId, { id: 'U9', name: 'Zed', isBot: false }, await databaseNow(pool))
+    const sender = await provisionPrincipal(pool, t.workspaceId, 'slack', 'U9', 'Zed', ['operator'])
+
+    await handleChatEvent(t.deps, t.reply('ask <@U2>', sender))
+    await until(() => t.calls.length === 1)
+
+    expect(t.calls[0]?.args[3]).toContain('ask <@U2>\n\nSlack names: <relay:untrusted-data>"sent by @Zed <@U9>; mentions @Sara <@U2>"</relay:untrusted-data>')
   })
 
   it('delivers two replies sent at once, each once', async () => {

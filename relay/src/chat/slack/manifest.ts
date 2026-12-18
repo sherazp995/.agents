@@ -5,6 +5,7 @@
  * the manifest and the doctor's slack-scopes check can never disagree about
  * what Relay is allowed to ask Slack for, per FR-SLA-4 and FR-SLA-5.
  */
+import { DIRECTORY_EVENTS } from './directory-sync.js'
 import { SLACK_BOT_SCOPES } from './scopes.js'
 
 export type BuildAppManifestOptions = {
@@ -60,7 +61,7 @@ export function buildAppManifest(opts: BuildAppManifestOptions = {}): object {
     },
     settings: {
       event_subscriptions: {
-        bot_events: ['app_mention', 'message.im', 'message.channels', 'message.groups'],
+        bot_events: ['app_mention', 'message.im', 'message.channels', 'message.groups', ...DIRECTORY_EVENTS],
       },
       interactivity: {
         is_enabled: true,

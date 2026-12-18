@@ -170,6 +170,8 @@ boot the keyring is locked and Relay could not read its secrets.
    It also needs `channels:read` and `groups:read` to read a channel's
    description (see "A folder per channel" below); until then Relay refuses
    to start sessions in channels and says why.
+   It also needs `users:read` and the join and leave events to know people by
+   name ("Who is who" below). Until then chats see ids and everything else works.
 
 ### Install the supervisor and lock down Relay's own secrets
 
@@ -562,6 +564,24 @@ do the same job as plain messages, in a DM or after a mention:
 - `sessions` lists your Claude Code sessions to attach the thread to.
 - `direct [directory] [message]` starts a plain Claude Code session in that
   message's thread, for example `@Relay direct ~/project fix the build`.
+
+### Who is who
+
+Relay keeps its own list, in its database, of the channels it is in, their
+members and everyone's Slack name (never email). It reads every channel it is
+already in when it starts, again each hour, and when it is added to one, someone
+joins or leaves, or a message names someone it does not know. Both laptops share
+the list. Being on it gives nobody access.
+
+Chats see names beside the mention codes, know which code is Relay itself, and
+get the current channel's members, so they can mention a person (`<@U…>`) or a
+channel (`<#C…>`). Relay never pings `@channel`, `@here`, `@everyone` or a user
+group. To look a channel up, from any session:
+
+```sh
+relay live who                       # the channels Relay is in
+relay live who --channel "#cohabit"  # description, folder and members
+```
 
 ### A folder per channel
 

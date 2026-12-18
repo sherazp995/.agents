@@ -8,6 +8,7 @@ import { deleteCodexChatRecord, writeCodexChatRecord } from './live/open-codex.j
 import { readAccountPool, RedisCooldownStore } from './autonomous/accounts.js'
 import { codexVersion, isProvenEligible, readCodexEligibility } from './autonomous/codex-probe.js'
 import { closeRedis, createRedis, waitForReady } from './redis/client.js'
+import { runLiveWho } from './cli/live-who.js'
 import { runNotify } from './cli/notify.js'
 import { runUi } from './cli/ui.js'
 import { registerTeamCommands } from './cli/team.js'
@@ -251,6 +252,15 @@ liveOptions(liveCommand.command('claim'))
     await withLivePool(options, (pool, workspaceId) =>
       runLiveClaim({ pool, workspaceId, channel: options.channel, thread: options.thread }),
     )
+  })
+
+liveCommand
+  .command('who')
+  .description('List the Slack channels Relay is in, or one channel with its members')
+  .option('--channel <name or id>', 'a channel, for example "#cohabit" or C0123ABC')
+  .option('-c, --config <path>', 'runtime config path', defaultConfigPath())
+  .action(async (options: { channel?: string; config: string }) => {
+    await withWorkspacePool(options.config, (pool, workspaceId) => runLiveWho({ pool, workspaceId, ...(options.channel ? { channel: options.channel } : {}) }))
   })
 
 liveOptions(liveCommand.command('wait'))

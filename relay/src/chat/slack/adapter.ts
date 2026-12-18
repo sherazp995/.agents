@@ -9,6 +9,7 @@
  * adapter.test.ts wires SlackAdapter to hand written stubs instead, so
  * runChatAdapterConformance proves the contract with no network at all.
  */
+import { DIRECTORY_EVENTS, type SlackDirectory } from './directory-sync.js'
 import { unwrapForAudit, wrapUntrusted } from '../../agent/untrusted.js'
 import type { Untrusted } from '../../agent/untrusted.js'
 import type { Logger } from '../../obs/logger.js'
@@ -118,6 +119,12 @@ const DEDUPE_WINDOW_SIZE = 500
  * Stop check it mirrors.
  */
 const SESSIONS_COMMAND_TEXT = 'sessions'
+/** The sender and everyone the message mentions. */
+function mentionedUsers(event: SlackRawEvent): string[] {
+  const mentioned = [...String(event.text ?? '').matchAll(/<@([A-Z0-9]+)/g)].map((match) => match[1] as string)
+  return typeof event.user === 'string' ? [event.user, ...mentioned] : mentioned
+}
+
 /** A message's text without mentions of the bot, so "@Relay sessions" in a channel reads as "sessions", as it does in a DM. */
 function withoutBotMention(text: Untrusted<string>, botUserId: string): string {
   return unwrapForAudit(text).split(`<@${botUserId}>`).join(' ').replace(new RegExp(`<@${botUserId}\\|[^>]*>`, 'g'), ' ').trim()
@@ -164,6 +171,7 @@ export class SlackAdapter implements ChatAdapter {
   readonly #boltApp: SlackBoltApp
   readonly #apiClient: SlackApiClient
   readonly #botUserId: string
+  readonly #directory: SlackDirectory | undefined
   readonly #workspaceId: string
   readonly #platformTeamId: string
   readonly #resolvePrincipalId: (platformUserId: string) => Promise<string | null>
@@ -197,6 +205,7 @@ export class SlackAdapter implements ChatAdapter {
   private constructor(deps: SlackAdapterDeps) {
     this.#boltApp = deps.boltApp
     this.#failover = deps.failover
+    this.#directory = deps.directory
     // With failover on, every post with buttons and every popup is marked with this laptop, so the click comes back here.
     if (deps.failover) deps = { ...deps, apiClient: markedForFailover(deps.apiClient, deps.failover, deps.log) }
     this.#apiClient = deps.apiClient
@@ -288,6 +297,7 @@ export class SlackAdapter implements ChatAdapter {
       attachThreadToSession: options.attachThreadToSession ?? (async () => undefined),
       shellPassword: options.shellPassword,
       failover: options.failover,
+      directory: options.directory?.({ workspaceId, botUserId: identity.botUserId }),
       sleep: options.sleep ?? defaultSleep,
       maxRateLimitRetries: options.maxRateLimitRetries ?? DEFAULT_MAX_RATE_LIMIT_RETRIES,
       log: options.log,
@@ -305,6 +315,8 @@ export class SlackAdapter implements ChatAdapter {
     const dispatch = (event: ChatEvent): Promise<void> => {
       const next = this.#deliveryQueue.then(async () => {
         try {
+          // Saved first, so the chat this starts can name the sender, the mentioned people and the channel.
+          await this.#directory?.ensure(event.ref.channel, mentionedUsers(unwrapForAudit(event.raw) as SlackRawEvent))
           await handler(event)
         } catch (error) {
           if (error instanceof IntakeFailedError) throw error
@@ -329,6 +341,7 @@ export class SlackAdapter implements ChatAdapter {
     }
     this.#boltApp.event('app_mention', onAppMention)
     this.#boltApp.event('message', onMessage)
+    for (const type of DIRECTORY_EVENTS) this.#boltApp.event(type, async ({ event }) => this.#directory?.onEvent(type, event))
 
     // Block Kit interactions, per the Task 4 brief. Registered once here,
     // like the two event subscriptions above, with four fixed action ids
@@ -376,6 +389,7 @@ export class SlackAdapter implements ChatAdapter {
     await this.#boltApp.start()
     this.#started = true
     this.#connected = true
+    this.#directory?.start()
   }
 
   /**
@@ -452,6 +466,7 @@ export class SlackAdapter implements ChatAdapter {
     // bounded wait.
     await this.#settleDeliveryQueue(STOP_DELIVERY_SETTLE_TIMEOUT_MS)
     if (this.#connected) await this.#boltApp.stop()
+    this.#directory?.stop()
     this.#started = false
     this.#connected = false
     this.#dispatch = undefined

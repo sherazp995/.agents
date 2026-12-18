@@ -55,6 +55,11 @@ describe('buildAppManifest', () => {
     expect(manifest.oauth_config.scopes.bot).toEqual([...SLACK_BOT_SCOPES])
   })
 
+  it('subscribes to the join and leave events the saved directory follows', () => {
+    const manifest = buildAppManifest() as { settings: { event_subscriptions: { bot_events: string[] } } }
+    expect(manifest.settings.event_subscriptions.bot_events).toEqual(expect.arrayContaining(['member_joined_channel', 'member_left_channel', 'channel_left', 'group_left']))
+  })
+
   it('never mentions search:read anywhere in the manifest', () => {
     const strings = collectStrings(buildAppManifest())
     expect(strings).not.toContain('search:read')

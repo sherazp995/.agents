@@ -38,6 +38,7 @@ import type { Placement } from '../failover/ownership.js'
 import { ALWAYS_ACTIVE, type FailoverGate } from '../failover/types.js'
 import { killProcessGroup, processGroupAlive } from '../process/gated-spawn.js'
 import { scrubSecrets } from '../secrets/scrubber.js'
+import type { Names } from '../chat/slack/directory-text.js'
 import { buildTurnPrompt, renderNewMessages } from './prompt.js'
 import {
   acquireLease,
@@ -119,6 +120,8 @@ export interface SchedulerEffects {
   threadHistory?(task: AutonomousTask, beforeTs: string | null): Promise<string | null>
   /** Sends `text` into a terminal chat open on the task's session; false when none is open or it was not delivered. */
   deliverToOpenChat?(task: AutonomousTask, text: string): Promise<boolean>
+  /** The saved Slack names; undefined when they cannot be read, which never stops a turn. */
+  names?(): Promise<Names | undefined>
   /**
    * True when the env the running worker started with is no longer current
    * (src/worker-env/sessions.ts); its new messages then wait for the next
@@ -406,7 +409,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     if (task.readOnly || !deps.effects.deliverToOpenChat || task.pendingEvents.length === 0) return false
     const fileOf = new Map(task.files.map((file) => [file.slackFileId, file]))
     const files = task.pendingEvents.flatMap((event) => event.fileIds.flatMap((id) => fileOf.get(id) ?? []))
-    if (!(await deps.effects.deliverToOpenChat(task, renderNewMessages(task.pendingEvents, files)))) return false
+    if (!(await deps.effects.deliverToOpenChat(task, renderNewMessages(task.pendingEvents, files, await deps.effects.names?.())))) return false
     await consumeTurnInput(deps.pool, lease, { eventIds: task.pendingEvents.map((event) => event.id), notesRead: 0, dueAt })
     return true
   }
@@ -423,15 +426,16 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     const replies = postRepliesAsTheyCome(task, lease, { eventIds: consumed, notesRead, dueAt }, sent)
     let result: TurnResult
     try {
+      const names = await deps.effects.names?.()
       result = await deps.effects.runTurn({
         task,
         lease,
-        prompt: buildTurnPrompt(task, notes),
-        freshPrompt: async () => buildTurnPrompt(task, notes, await deps.effects.threadHistory?.(task, firstPendingTs(task)) ?? null),
+        prompt: buildTurnPrompt(task, notes, null, names),
+        freshPrompt: async () => buildTurnPrompt(task, notes, await deps.effects.threadHistory?.(task, firstPendingTs(task)) ?? null, names),
         signal,
         recordWorker: (pid, pgid) => recordWorker(deps.pool, lease, pid, pgid, gate.host),
         inbox,
-        sentSoFar: () => renderNewMessages(sent.events, sent.files),
+        sentSoFar: () => renderNewMessages(sent.events, sent.files, names),
         onReply: replies.add,
       })
     } finally {
@@ -526,7 +530,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       const events = fresh.pendingEvents.filter(isNew).filter((event) => event.fileIds.every((id) => fileOf.get(id)?.status !== 'pending'))
       if (events.length === 0) return
       const files = events.flatMap((event) => event.fileIds.flatMap((id) => fileOf.get(id) ?? []))
-      const text = renderNewMessages(events, files)
+      const text = renderNewMessages(events, files, await deps.effects.names?.())
       if (!inbox.send?.(text)) return
       sent.writes.push({ text, eventIds: events.map((event) => event.id), read: false })
       sent.events.push(...events)

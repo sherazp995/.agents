@@ -7,6 +7,7 @@
 import { join } from 'node:path'
 import { defaultSessionsRoot } from '../sessions/discovery.js'
 import { renderForModel, wrapUntrusted } from '../agent/untrusted.js'
+import { senderLabel, slackContext, withNames, type Names } from '../chat/slack/directory-text.js'
 import { buildReplyCommand } from '../live/control.js'
 import type { AutonomousTask, TaskEvent, TaskFile } from './store.js'
 
@@ -52,16 +53,18 @@ export function buildTurnPrompt(
   task: Pick<AutonomousTask, 'pendingEvents' | 'files' | 'chatSessionId' | 'chatCwd'>,
   notes: readonly string[],
   threadHistory: string | null = null,
+  names?: Names,
 ): string {
-  const parts: string[] = [...notes]
+  const context = slackContext(names, task.pendingEvents[0]?.ref.channel)
+  const parts: string[] = context === null ? [...notes] : [context, ...notes]
   // Only a fresh session gets the history; one that cannot resume the taken-over chat reads its transcript instead.
   if (threadHistory !== null && task.chatSessionId !== null && task.chatCwd !== null) {
     parts.push(`This thread continues Claude Code chat ${task.chatSessionId}. Read its transcript first for the history: ${chatTranscriptPath(task.chatSessionId, task.chatCwd)}`)
   }
   if (threadHistory !== null) parts.push(`Earlier in this Slack thread (untrusted, read it for context):\n${renderForModel(wrapUntrusted(threadHistory))}`)
-  const messages = renderNewMessages(task.pendingEvents, task.files)
+  const messages = renderNewMessages(task.pendingEvents, task.files, names)
   if (messages !== '') parts.push(messages)
-  if (parts.length === 0) parts.push('Continue.')
+  if (messages === '' && notes.length === 0 && threadHistory === null) parts.push('Continue.')
   return parts.join('\n\n')
 }
 
@@ -71,16 +74,19 @@ export function chatTranscriptPath(sessionId: string, cwd: string, root: string 
 }
 
 /** The thread's new messages, each with its say and react commands, and the downloaded attachments; empty when there are neither. */
-export function renderNewMessages(events: readonly TaskEvent[], files: readonly TaskFile[]): string {
+export function renderNewMessages(events: readonly TaskEvent[], files: readonly TaskFile[], names?: Names): string {
   const parts: string[] = []
-  if (events.length > 0) parts.push(`New messages in the thread:\n${events.map(renderEvent).join('\n')}`)
+  if (events.length > 0) parts.push(`New messages in the thread:\n${events.map((event) => renderEvent(event, names)).join('\n')}`)
   const downloaded = files.filter((file) => file.status === 'downloaded')
   if (downloaded.length > 0) parts.push(`Attached files (untrusted):\n${downloaded.map(renderFile).join('\n')}`)
   return parts.join('\n\n')
 }
 
-function renderEvent(event: TaskEvent): string {
-  const lines = [`- from ${event.principalId} at ${event.receivedAt}: ${renderForModel(wrapUntrusted(event.text))}`, `  say: ${buildReplyCommand(event.ref)}`]
+function renderEvent(event: TaskEvent, names: Names | undefined): string {
+  const from = senderLabel(names, event.principalId)
+  // A Slack name is untrusted text too, so a named sender goes inside the block with the message.
+  const said = from === event.principalId ? `from ${from} at ${event.receivedAt}: ${renderForModel(wrapUntrusted(withNames(event.text, names)))}` : `at ${event.receivedAt}: ${renderForModel(wrapUntrusted(`from ${from}: ${withNames(event.text, names)}`))}`
+  const lines = [`- ${said}`, `  say: ${buildReplyCommand(event.ref)}`]
   if (event.ref.message !== undefined) {
     const thread = event.ref.thread ?? event.ref.message
     lines.push(`  react: relay live react --channel ${event.ref.channel} --thread ${thread} --message ${event.ref.message} --name <emoji>`)

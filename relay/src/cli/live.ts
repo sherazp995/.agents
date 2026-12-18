@@ -25,6 +25,8 @@ import {
   releaseLiveControl,
   waitForMessage,
 } from '../live/control.js'
+import { loadNames } from '../chat/slack/directory-store.js'
+import { nameLegend, type Names } from '../chat/slack/directory-text.js'
 import { queueStampedPost } from '../dispatch/outbound.js'
 import { findActiveSession } from '../sessions/store.js'
 import { MARKDOWN_BLOCK_MAX_CHARS } from '../chat/slack/adapter.js'
@@ -40,6 +42,12 @@ export type LiveClaimParams = {
   readonly workspaceId: string
   readonly channel: string
   readonly thread: string
+}
+
+/** The names behind a message's codes, printed after it; nothing when none are known. */
+function legendLines(body: string, names: Names | undefined): string[] {
+  const legend = nameLegend(body, names)
+  return legend === null ? [] : [legend]
 }
 
 async function resolveSessionId(params: LiveClaimParams): Promise<string> {
@@ -97,6 +105,7 @@ export async function runLiveWait(params: LiveWaitParams): Promise<string> {
     '=== SLACK MESSAGE ===',
     message.body,
     '=== END ===',
+    ...legendLines(message.body, await loadNames(params.pool, params.workspaceId).catch(() => undefined)),
     `reply with: ${buildReplyCommand({ channel: params.channel, thread: params.thread })}`,
   ].join('\n')
 }
@@ -190,6 +199,8 @@ export async function resolveDrainWorkspace(
 export async function runLiveDrain(pool: Pool, workspaceId: string): Promise<string> {
   const messages = await claimAllWorkspaceMessages(pool, workspaceId)
   if (messages.length === 0) return ''
+  // Read after the claim has erased the bodies, so a failure here must still print them.
+  const names = await loadNames(pool, workspaceId).catch(() => undefined)
 
   const blocks = messages.map((message) => {
     // Guarded, because by the time this runs the row is already claimed and
@@ -208,6 +219,7 @@ export async function runLiveDrain(pool: Pool, workspaceId: string): Promise<str
       '=== SLACK MESSAGE ===',
       message.body,
       '=== END ===',
+      ...legendLines(message.body, names),
       `reply with: ${buildReplyCommand(ref)}`,
     ].join('\n')
   })

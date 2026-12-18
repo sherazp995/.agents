@@ -406,6 +406,29 @@ describe('SlackAdapter workspace id mapping (PRE-3)', () => {
     ).rejects.toThrow(/resolveWorkspaceId/)
   })
 
+  it('starts the saved directory, feeds it join events, looks names up before a message is delivered, and stops it', async () => {
+    const seen: string[] = []
+    const boltApp = new StubBoltApp()
+    const adapter = await SlackAdapter.create(fakeSecrets(bothTokens()), {
+      boltApp,
+      apiClient: new StubSlackApiClient(),
+      resolveWorkspaceId: async () => FAKE_WORKSPACE_UUID,
+      directory: () => ({
+        start: () => seen.push('start'),
+        stop: () => seen.push('stop'),
+        refresh: async () => {},
+        ensure: async (channel, users) => void seen.push(`ensure ${channel} ${users.join(',')}`),
+        onEvent: async (type) => void seen.push(type),
+      }),
+    })
+    await adapter.start(async () => void seen.push('delivered'))
+    await boltApp.dispatch('member_joined_channel', { event: { channel: 'C1', user: 'U2' }, body: {} })
+    await boltApp.dispatch('app_mention', { event: { channel: 'C1', ts: '1.1', user: 'U1', text: '<@UBOT> ask <@U2>' }, body: {} })
+    await adapter.stop()
+
+    expect(seen).toEqual(['start', 'member_joined_channel', 'ensure C1 U1,UBOT,U2', 'delivered', 'stop'])
+  })
+
   it('maps the resolved uuid onto every emitted ChatEvent.workspaceId, keeping the raw Slack team id on platformTeamId, and never puts the raw team id where the uuid belongs', async () => {
     expect(WORKSPACE_ID).not.toMatch(UUID_PATTERN)
 

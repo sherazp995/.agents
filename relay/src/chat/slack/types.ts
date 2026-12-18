@@ -4,6 +4,7 @@
  * listeners receive, and the SlackAdapter options and dependencies. See
  * adapter.ts's own header for how the seams keep the adapter testable.
  */
+import type { SlackDirectory } from './directory-sync.js'
 import type { SlackBlock } from '../../approvals/blockkit.js'
 import type { ApprovalOption, ResolveApprovalResult } from '../../approvals/store.js'
 import type { Logger } from '../../obs/logger.js'
@@ -294,6 +295,8 @@ export type AdapterFailover = {
 }
 
 export type SlackAdapterCreateOptions = SlackAdapterOptions & {
+  /** Builds the saved directory of channels and people (directory-sync.ts) once the workspace and Relay's own id are known. */
+  directory?: (info: { workspaceId: string; botUserId: string }) => SlackDirectory
   /** Test-only: an already built SlackBoltApp, bypassing @slack/bolt entirely. */
   boltApp?: SlackBoltApp
   /** Test-only: an already built SlackApiClient, bypassing @slack/web-api entirely. */
@@ -301,6 +304,7 @@ export type SlackAdapterCreateOptions = SlackAdapterOptions & {
 }
 
 export type SlackAdapterDeps = {
+  directory?: SlackDirectory | undefined
   boltApp: SlackBoltApp
   apiClient: SlackApiClient
   botUserId: string

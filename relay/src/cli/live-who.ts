@@ -1,0 +1,40 @@
+/**
+ * `relay live who [--channel <name or id>]`: the channels Relay is in, or one
+ * channel with its description, folder and members, from the saved directory.
+ */
+
+import type { Pool } from 'pg'
+import { firstFolderPath } from '../chat/slack/channel-folder.js'
+import { loadNames } from '../chat/slack/directory-store.js'
+import { channelLabel, personLabel, type Channel } from '../chat/slack/directory-text.js'
+import { storedChannelFolder } from '../projects/store.js'
+
+export async function runLiveWho(params: { pool: Pool; workspaceId: string; channel?: string }): Promise<string> {
+  const names = await loadNames(params.pool, params.workspaceId)
+  const channels = [...names.channels.values()]
+  if (params.channel === undefined) {
+    if (channels.length === 0) return 'No channels saved yet. Relay saves them when it starts and when it is added to one.'
+    return channels.map((channel) => `${channelLabel(names, channel.id)} (${channel.members.length} members)`).join('\n')
+  }
+
+  const matches = matching(channels, params.channel)
+  const [channel] = matches
+  if (channel === undefined) return `Relay is in no channel called ${params.channel}. Run \`relay live who\` for the list.`
+  if (matches.length > 1) return `More than one channel matches ${params.channel}; use an id:\n${matches.map((match) => channelLabel(names, match.id)).join('\n')}`
+
+  const project = await storedChannelFolder(params.pool, params.workspaceId, channel.id)
+  const folder = project?.folder ?? firstFolderPath(channel.purpose)
+  return [
+    `${channelLabel(names, channel.id)}${channel.isPrivate ? ' (private)' : ''}`,
+    `Description: ${channel.purpose === '' ? 'none' : channel.purpose}`,
+    `Folder: ${folder ?? 'none'}`,
+    `Members: ${channel.members.map((id) => personLabel(names, id)).join(', ') || 'none saved'}`,
+  ].join('\n')
+}
+
+/** By id, `<#id>` or name, with or without the leading "#". */
+function matching(channels: readonly Channel[], wanted: string): Channel[] {
+  const key = /^<#([A-Z0-9]+)/.exec(wanted)?.[1] ?? wanted.replace(/^#/, '')
+  const byId = channels.filter((channel) => channel.id === key)
+  return byId.length > 0 ? byId : channels.filter((channel) => channel.name.toLowerCase() === key.toLowerCase())
+}

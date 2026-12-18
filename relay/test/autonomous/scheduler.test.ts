@@ -355,6 +355,18 @@ describe('autonomous scheduler', () => {
     expect(await loadTask(pool, task.id)).toMatchObject({ pendingEvents: [] })
   })
 
+  it("gives the turn's prompt the saved Slack names", async () => {
+    const { workspaceId } = await newTask('ask <@U1>')
+    const h = harness([async () => reply('ok')], {
+      names: async () => ({ self: 'UBOT', people: new Map([['U1', { name: 'Ali', isBot: false }]]), channels: new Map(), principals: new Map() }),
+    })
+
+    await scheduler(workspaceId, h).tick()
+
+    expect(h.turns[0]?.prompt).toContain('your user id is UBOT')
+    expect(h.turns[0]?.prompt).toContain('ask @Ali <@U1>')
+  })
+
   it('sends a message that arrives mid-turn into the running turn, once, and reads it with that turn', async () => {
     const { workspaceId, task, say } = await newTask('build the report')
     const sent: string[] = []
