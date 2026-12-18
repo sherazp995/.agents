@@ -6,7 +6,7 @@
  * one in test/fixtures/slack/reminder-event.json.
  *
  * Such a message has no author Relay can map to a principal, so the operator
- * names, per channel, the Slack user it runs as (config `slack.reminders`).
+ * names, per channel, the Slack user it runs as (`relay channel reminder`).
  * Anyone who can set a reminder in that channel can therefore make Relay run
  * as that user; the task it starts is read-only for that reason.
  *

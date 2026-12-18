@@ -59,7 +59,7 @@ import { runDbCreate, runDbMove } from './cli/db.js'
 import { buildSetupSteps, promptHidden, promptLine, runSetup } from './cli/setup.js'
 import { readStdin } from './cli/stdin.js'
 import { runEnvAdd, runEnvList, runEnvRemove, type EnvCommandResult, type EnvScopeOptions } from './cli/env.js'
-import { runChannelFolder } from './cli/channel.js'
+import { runChannelFolder, runChannelReminder } from './cli/channel.js'
 
 /** The relay checkout or package this CLI runs from: dist/src/cli.js sits two folders below it. */
 const RELAY_ROOT = fileURLToPath(new URL('../..', import.meta.url))
@@ -207,7 +207,7 @@ const liveCommand = program
 
 function liveOptions(cmd: Command): Command {
   return cmd
-    .requiredOption('--channel <id>', 'Slack channel or DM id, e.g. D0BPT8XL44Q')
+    .requiredOption('--channel <id>', 'Slack channel or DM id, e.g. D0123456789')
     .requiredOption('--thread <ts>', "the thread's own ts, as Relay composed it")
     .option('-c, --config <path>', 'runtime config path', defaultConfigPath())
 }
@@ -605,6 +605,32 @@ envScopeOptions(envCommand.command('remove'))
   })
 
 const channelCommand = program.command('channel').description('Slack channel settings kept in the shared database')
+
+channelCommand
+  .command('reminder')
+  .description('List or change the channels whose Slack reminders Relay takes; each runs as an owner. Both laptops use the same list at once')
+  .argument('[channel-id]', 'the Slack channel id, e.g. C0123ABC; leave out to list')
+  .option('--as <user id>', 'the owner its reminders run as')
+  .option('--temp-files', 'let its reminder tasks write in the temp folders')
+  .option('--no-temp-files', 'take that away')
+  .option('--remove', 'stop taking its reminders', false)
+  .option('--workspace-id <uuid>', 'the workspace, when more than one exists')
+  .option('-c, --config <path>', 'runtime config path', defaultConfigPath())
+  .action(async (channel: string | undefined, options: { as?: string; tempFiles?: boolean; remove: boolean; workspaceId?: string; config: string }) => {
+    const config = loadRelayConfig(options.config)
+    const pool = createPool(await resolveOperatorDatabaseUrl(config, createSecretProvider(config)))
+    try {
+      const { config: _config, ...input } = options
+      const result = await runChannelReminder({ ...input, ...(channel !== undefined ? { channel } : {}) }, { pool, configured: config.slack?.reminders ?? [] })
+      ;(result.exitCode === 0 ? process.stdout : process.stderr).write(`${result.message}\n`)
+      process.exitCode = result.exitCode
+    } catch (error) {
+      process.stderr.write(`relay channel reminder failed: ${error instanceof Error ? error.message : String(error)}\n`)
+      process.exitCode = 1
+    } finally {
+      await closePool(pool)
+    }
+  })
 
 channelCommand
   .command('folder')

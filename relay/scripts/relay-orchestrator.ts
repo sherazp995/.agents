@@ -27,6 +27,7 @@
  * run itself as part of `pnpm test`.
  */
 import { homedir } from 'node:os'
+import { allReminderChannels } from '../src/reminders/store.js'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadPolicy, loadRelayConfig } from '../src/config/load.js'
@@ -346,7 +347,7 @@ async function main(): Promise<void> {
         home: homedir(),
         buildMigration: newestMigrationName(MIGRATIONS_DIR),
         preferred: config.failover.preferred,
-        reminderChannels: (config.slack?.reminders ?? []).map((entry) => entry.channel),
+        reminderChannels: () => allReminderChannels(pool),
       })
     : undefined
   // Password popups pass between the laptops sealed with this shared key; without it they are answered only where they land.
@@ -428,9 +429,10 @@ async function main(): Promise<void> {
         log,
       })
       if (await idleIfBehind(pool, newestMigrationName(MIGRATIONS_DIR), failover, log)) return
-      await failover.publish()
       log.info({ host: failover.host }, 'failover is on: connecting to Slack; both laptops answer, and the default laptop takes what is not meant for another one')
       handle = await start()
+      // After the start, which imports this laptop's list the first time.
+      await failover.publish()
       process.off('SIGINT', stopWaiting)
       process.off('SIGTERM', stopWaiting)
     } else {

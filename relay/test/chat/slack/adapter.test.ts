@@ -3287,7 +3287,7 @@ describe('SlackAdapter Slackbot reminders (slack.reminders)', () => {
       boltApp,
       apiClient: new StubSlackApiClient(),
       sleep: instantSleep,
-      reminderChannels: new Map([[CHANNEL, 'UOWNER']]),
+      reminderChannels: async () => new Map([[CHANNEL, 'UOWNER']]),
       isOwner: async (user) => user === 'UOWNER',
       resolvePrincipalId: async (user) => {
         principalLookups.push(user)
@@ -3323,7 +3323,7 @@ describe('SlackAdapter Slackbot reminders (slack.reminders)', () => {
       boltApp,
       apiClient,
       sleep: instantSleep,
-      reminderChannels: new Map([[CHANNEL, 'UOWNER']]),
+      reminderChannels: async () => new Map([[CHANNEL, 'UOWNER']]),
       isOwner: async (user) => user === 'UOWNER',
       resolvePrincipalId: async () => 'prn_owner',
     })
@@ -3383,8 +3383,20 @@ describe('SlackAdapter Slackbot reminders (slack.reminders)', () => {
     }
   })
 
+  it('reads the reminder channels when each reminder arrives, so one added while running counts', async () => {
+    const saved = new Map<string, string>()
+    const { boltApp, events, stop } = await start({ reminderChannels: async () => new Map(saved) })
+
+    await boltApp.dispatch('message', { event: reminderEvent({ ts: '1.000100' }), body: {} })
+    saved.set(CHANNEL, 'UOWNER')
+    await boltApp.dispatch('message', { event: reminderEvent({ ts: '1.000200' }), body: {} })
+
+    expect(events.map((event) => event.ref.message)).toEqual(['1.000200'])
+    await stop()
+  })
+
   it('takes no reminder when no channel is configured', async () => {
-    const { boltApp, events, stop } = await start({ reminderChannels: new Map() })
+    const { boltApp, events, stop } = await start({ reminderChannels: async () => new Map() })
     try {
       await boltApp.dispatch('message', { event: reminderEvent(), body: {} })
       expect(events).toEqual([])

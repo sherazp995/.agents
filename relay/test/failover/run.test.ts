@@ -46,7 +46,7 @@ describe('failover runner (default laptop role)', () => {
       home: `/Users/${name}`,
       buildMigration: options.buildMigration ?? BUILD,
       preferred,
-      reminderChannels: ['C_REM'],
+      reminderChannels: async () => ['C_REM'],
       timings: { queryMs: 1_000, ...options.timings },
       now: () => now,
       sleep: () => new Promise(() => {}),
@@ -68,6 +68,15 @@ describe('failover runner (default laptop role)', () => {
     const { rows } = await pool.query<{ holder: string | null }>('SELECT holder FROM failover_lease WHERE expires_at > now()')
     return rows[0]?.holder ?? null
   }
+
+  it('publishes the reminder channels it reads, so a reminder is steered to this laptop', async () => {
+    const zubair = runner('zubair', false)
+    await zubair.register()
+
+    await zubair.publish()
+
+    expect((await pool.query('SELECT reminder_channels FROM failover_hosts')).rows).toEqual([{ reminder_channels: ['C_REM'] }])
+  })
 
   it('claims a free record and counts itself the default for 40 seconds of its own clock', async () => {
     const zubair = runner('zubair', false)

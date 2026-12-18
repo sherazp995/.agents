@@ -69,8 +69,7 @@ function scenario(title, beforeUrl, afterUrl) {
   };
 }
 
-function record(spec, args = [], env) {
-  const dir = mkdtempSync(join(tmpdir(), 'video-qa-test-'));
+function record(spec, args = [], env, dir = mkdtempSync(join(tmpdir(), 'video-qa-test-'))) {
   writeFileSync(join(dir, 'scenario.json'), JSON.stringify(spec));
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [recorder, join(dir, 'scenario.json'), dir, ...args],
@@ -544,5 +543,36 @@ test('a clip that freezes longer than a caption hold is INCOMPLETE, not delivere
   } finally {
     server.close();
     rmSync(run.dir, { recursive: true, force: true });
+  }
+});
+
+test('parts are joined, and only the failing part is recorded again', { skip }, async () => {
+  const server = await listen((req, res) => res.end(`<!doctype html><body style="margin:0;background:#111;color:#fff">
+    <button id="a" style="width:200px;height:100px">One</button><p id="msg">start</p>
+    <script>document.getElementById('a').onclick = () => { document.getElementById('msg').textContent = 'clicked'; };</script>`));
+  const click = (text) => [
+    { action: 'click', selector: '#a', holdMs: 300 },
+    { action: 'expect_text', text, timeoutMs: 1000, holdMs: 300 },
+  ];
+  const spec = (second) => ({
+    id: 'flow', pace: 'fast', viewport: VIEWPORT, versions: [{ label: 'AFTER', baseUrl: urlOf(server) }],
+    parts: [
+      { name: 'one', steps: [{ action: 'goto', url: '/', holdMs: 300 }, ...click('clicked')] },
+      { name: 'two', setup: [{ action: 'click', selector: '#a' }], steps: click(second) },
+    ],
+  });
+  const first = await record(spec('never shown'));
+  try {
+    assert.equal(first.code, 2, first.stderr);
+    assert.deepEqual(first.results.redo, ['two']);
+    const kept = readFileSync(join(first.dir, 'parts', 'one.mp4'));
+    const { results } = await record(spec('clicked'), [], {}, first.dir);
+    assert.equal(results.verdict, 'WORKING', JSON.stringify(results.joins));
+    assert.ok(readFileSync(join(first.dir, 'parts', 'one.mp4')).equals(kept), 'the passing part was recorded again');
+    assert.equal(results.joins.length, 1);
+    assert.ok(existsSync(join(first.dir, 'flow-after.mp4')) && existsSync(join(first.dir, 'joins.png')));
+  } finally {
+    server.close();
+    rmSync(first.dir, { recursive: true, force: true });
   }
 });

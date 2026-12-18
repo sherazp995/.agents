@@ -15,11 +15,11 @@ Default to `playwright`, the local dev browser. Use `playwright-extension` only 
 
 - Codex command: `npx @playwright/mcp@latest` (from `mcp/servers.json`), with Playwright MCP's defaults.
 - Claude gets the server from its `playwright` plugin, so `servers.json` does not add a second one there.
-- `mcp/playwright-headless.json` (headless, viewport 1440x900 at deviceScaleFactor 3) is not used by `servers.json`: its `outputDir` is a Linux path that does not exist on every machine.
+- `mcp/playwright-headless.json` (headless, viewport 1440x900 at deviceScaleFactor 3) is not used by `servers.json`.
 
 ### Extension (`playwright-extension`)
 
-- Command: `npx -y @playwright/mcp@latest --extension` (from `mcp/servers.json`). It takes no `--config`: `mcp/playwright-extension.json` names a Linux `outputDir` that does not exist on every machine, so that file is not used.
+- Command: `npx -y @playwright/mcp@latest --extension` (from `mcp/servers.json`). It takes no `--config`.
 - Needs the "Playwright MCP Bridge" extension installed in Chrome.
 - The extension shows a token. The user starts the agent with it set, for example `PLAYWRIGHT_MCP_EXTENSION_TOKEN=<token> claude`. Claude passes it to the MCP server from its environment; Codex forwards it through `env_vars`.
 - Never write the token into a config file, memory or chat.

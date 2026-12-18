@@ -8,6 +8,8 @@
 import { homedir } from 'node:os'
 import type { Pool } from 'pg'
 import { clearChannelFolder, localProjectFolder, setChannelFolder, storedChannelFolder } from '../projects/store.js'
+import { importReminders, loadReminders, removeReminder, setReminder, type ReminderChannel } from '../reminders/store.js'
+import { platformUserIsOwner } from '../tenancy/access.js'
 import { localFolder, storedFolder } from '../worker-env/scope.js'
 import { resolveCliWorkspace } from './workspace.js'
 
@@ -60,6 +62,50 @@ export async function runChannelFolder(input: ChannelFolderInput, deps: ChannelF
   const outcome = await setChannelFolder(deps.pool, workspaceId, input.channel, folder)
   const made = outcome === 'created' ? ` Made a project named ${input.channel} for it; rename it on the setup page (relay ui).` : ''
   return { exitCode: 0, message: `New threads in ${input.channel} start in ${folder}.${made}` }
+}
+
+export type ChannelReminderInput = {
+  readonly channel?: string
+  readonly as?: string
+  readonly tempFiles?: boolean
+  readonly remove: boolean
+  readonly workspaceId?: string
+}
+
+/** `configured`: this laptop's `slack.reminders`, imported first so an edit never drops it. */
+export async function runChannelReminder(input: ChannelReminderInput, deps: { readonly pool: Pool; readonly configured: readonly ReminderChannel[] }): Promise<ChannelCommandResult> {
+  const { channel, as, tempFiles, remove } = input
+  const edits = as !== undefined || tempFiles !== undefined
+  if (channel === undefined && (edits || remove)) return refused('Name the channel to change.')
+  if (channel !== undefined && !CHANNEL_ID.test(channel)) return refused(`"${channel}" is not a Slack channel id: it starts with C or G, e.g. C0123ABC.`)
+  if (remove && edits) return refused('--remove takes no other change.')
+  if (as !== undefined && !/^[UW][A-Z0-9]+$/.test(as)) return refused(`"${as}" is not a Slack user id, like U0123ABC.`)
+  const choice = await resolveCliWorkspace(deps.pool, input.workspaceId)
+  if (choice.kind === 'refused') return refused(choice.message)
+  const workspaceId = choice.workspaceId
+
+  await importReminders(deps.pool, workspaceId, deps.configured)
+  const list = await loadReminders(deps.pool, workspaceId)
+  const line = (entry: ReminderChannel): string => `${entry.channel} runs as ${entry.act_as}${entry.temp_files === true ? ', may write temp files' : ''}`
+  if (channel === undefined) return done(list.length === 0 ? 'No reminder channels are saved.' : list.map(line).join('\n'))
+  const kept = list.find((entry) => entry.channel === channel)
+  if (remove) {
+    if (kept === undefined) return refused(`${channel} is not a reminder channel; nothing was removed.`)
+    await removeReminder(deps.pool, workspaceId, channel)
+    return done(`Removed ${channel}. Its reminders are ignored now.`)
+  }
+  if (!edits) return done(kept === undefined ? `${channel} is not a reminder channel.` : line(kept))
+
+  const actAs = as ?? kept?.act_as
+  if (actAs === undefined) return refused(`${channel} is new: say who its reminders run as with --as <user id>.`)
+  if (!(await platformUserIsOwner(deps.pool, workspaceId, 'slack', actAs))) return refused(`${actAs} is not an owner of this Relay, so their reminders would be ignored.`)
+  const entry = { channel, act_as: actAs, temp_files: tempFiles ?? kept?.temp_files ?? false }
+  await setReminder(deps.pool, workspaceId, entry)
+  return done(line(entry))
+}
+
+function done(message: string): ChannelCommandResult {
+  return { exitCode: 0, message }
 }
 
 function refused(message: string): ChannelCommandResult {

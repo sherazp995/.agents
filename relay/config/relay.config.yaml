@@ -20,34 +20,10 @@ ui:
   port: 7766
 secrets:
   provider: keychain
-slack:
-  # Slackbot reminders that mention Relay start a read-only task here, run as
-  # the owner below (README, "Reminders"). Anyone who can post in a listed
-  # channel can set one, so list only channels you trust. temp_files also lets
-  # that channel's reminder tasks write and edit files in the temp folders.
-  reminders:
-    - channel: C0CDW07KZ27 # cohabit-hassan
-      act_as: U0BP0RW8FCH
-    - channel: C0CE4CX137T # cohabit-zubair
-      act_as: U0BP0RW8FCH
-    - channel: C0CGAM76QBS # insitu-hassan
-      act_as: U0BP0RW8FCH
-    - channel: C0BNVDPA9B7 # daily outreach drafts
-      act_as: U0CGSMKU23B # Ahsan
-      temp_files: true
+# Settings for one machine or one person (failover name,
+# Slack ids, launcher.dm_to) go in config/relay.local.yaml, which git ignores
+# and Relay lays over this file. Never add them here.
 
-# failover:
-#   # Two laptops sharing one cloud database; only one answers Slack at a
-#   # time (README, "Failover"). Each laptop names itself; the preferred one
-#   # takes the record back when it returns.
-#   host: hassan-mbp
-#   preferred: true
-
-# On for both laptops. Each laptop names itself (failover.host, and
-# failover.preferred: true on the preferred one) in its own
-# config/relay.local.yaml, which git ignores, so updates never conflict.
+# On for every laptop that shares the database; each names itself in its own
+# relay.local.yaml (failover.host, and failover.preferred: true on one).
 failover: {}
-
-# relay claude / relay codex: whose DM gets a terminal chat thread when its folder has no project channel.
-launcher:
-  dm_to: U0BP0RW8FCH # Sheraz

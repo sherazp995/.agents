@@ -37,7 +37,7 @@ Do not send progress ticks, and do not send what you are already saying in the t
 
 ## How to write it
 
-- Anything long goes as a `.md` file with one short line of text: plans to review, reports, findings lists. The user reviews files, not walls of Slack text.
+- Anything the user must read or approve (a plan, report, draft, findings list) is sent as the actual file: attach it with `--file`, and write only a short message with it (what it is, the decisions needed). Never send only a local path, and never paste the whole content as a large message. The user is often away from the computer and opens the file in Slack.
 
 - Keep it short: one or two sentences, answer first, the way `human-conversation` says.
 - Write standard Markdown, which Relay posts as a Slack markdown block: `**bold**`, `` `code` ``, `[text](https://url)`, and short `- ` bullets when you need them. Not Slack mrkdwn (`*bold*`, `<https://url|text>`). No headings, no "Status:" or "Summary:" labels.

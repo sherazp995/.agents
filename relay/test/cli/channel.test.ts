@@ -4,10 +4,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Pool } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { runChannelFolder, type ChannelFolderDeps } from '../../src/cli/channel.js'
+import { runChannelFolder, runChannelReminder, type ChannelFolderDeps } from '../../src/cli/channel.js'
 import { applyMigrations } from '../../src/db/migrate.js'
 import { closePool, createPool } from '../../src/db/pool.js'
 import { listProjects, projectFolderForChannel } from '../../src/projects/store.js'
+import { provisionPrincipal } from '../../src/tenancy/principals.js'
 import { resolveWorkspaceId } from '../../src/tenancy/workspaces.js'
 import { getTestDatabaseUrl } from '../support/database.js'
 
@@ -79,5 +80,43 @@ describe('relay channel folder', () => {
       message: '/no/such/relay/folder is not a folder on this laptop.',
     })
     expect(await listProjects(pool, ws)).toEqual([])
+  })
+})
+
+describe('relay channel reminder', () => {
+  let pool: Pool
+
+  beforeAll(async () => {
+    pool = createPool(await getTestDatabaseUrl())
+    await applyMigrations(pool, 'src/db/migrations')
+  })
+
+  afterAll(async () => {
+    await closePool(pool)
+  })
+
+  it('adds, changes, lists and removes a channel, keeping the file entries, and refuses a bad or non-owner change', async () => {
+    const ws = await resolveWorkspaceId(pool, 'slack', `T_${randomUUID()}`)
+    const owner = `U${randomUUID().replace(/-/g, '').toUpperCase()}`
+    await provisionPrincipal(pool, ws, 'slack', owner, 'Owner', ['owner'])
+    const deps = { pool, configured: [{ channel: 'C0FILE', act_as: owner }] }
+    const run = (input: Partial<Parameters<typeof runChannelReminder>[0]>) => runChannelReminder({ remove: false, workspaceId: ws, ...input }, deps)
+
+    for (const [input, reason] of [
+      [{ channel: 'D0123', as: owner }, 'not a Slack channel id'],
+      [{ channel: 'C0NEW', as: 'bob' }, 'not a Slack user id'],
+      [{ channel: 'C0NEW', as: 'U0STRANGER' }, 'not an owner'],
+      [{ channel: 'C0NEW', tempFiles: true }, '--as'],
+      [{ channel: 'C0FILE', as: owner, remove: true }, 'no other change'],
+    ] as const) {
+      expect(await run(input)).toMatchObject({ exitCode: 1, message: expect.stringContaining(reason) })
+    }
+
+    expect((await run({ channel: 'C0NEW', as: owner, tempFiles: true })).message).toBe(`C0NEW runs as ${owner}, may write temp files`)
+    expect((await run({ channel: 'C0NEW', as: owner })).message).toContain('may write temp files')
+    expect((await run({})).message).toBe(`C0FILE runs as ${owner}\nC0NEW runs as ${owner}, may write temp files`)
+    expect((await run({ channel: 'C0NEW', tempFiles: false })).message).toBe(`C0NEW runs as ${owner}`)
+    expect(await run({ channel: 'C0NEW', remove: true })).toMatchObject({ exitCode: 0 })
+    expect((await run({})).message).toBe(`C0FILE runs as ${owner}`)
   })
 })

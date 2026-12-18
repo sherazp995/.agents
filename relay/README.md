@@ -347,7 +347,7 @@ How it behaves:
   before it is saved, and erased once read: set the same value on both
   laptops (`relay secrets set relay-forward-key`), or a password popup is
   answered only by the laptop Slack hands it to.
-- A Slackbot reminder goes to the laptop whose config lists its channel.
+- A Slackbot reminder in a saved reminder channel goes to a laptop that publishes that channel.
 - Running work keeps running when the network drops. A turn is stopped only
   when its claim is confirmed gone (a Stop), never because the database was
   unreachable; the Claude or Codex worker underneath carries on, and its
@@ -764,7 +764,7 @@ same arguments. The chat starts the way Relay starts its Slack sessions:
   a registered repo), its linked repos and its team. It cannot run
   `relay team`: team requests only run in a thread Relay itself runs;
 - with a Slack thread: in the project's channel, otherwise in the laptop
-  owner's DM. The owner is `launcher.dm_to` in `relay.config.yaml`, or the
+  owner's DM. The owner is `launcher.dm_to` in `relay.local.yaml`, or the
   workspace's only owner; with several owners and no setting no thread is
   opened. When the daemon does not post within 5 seconds the chat starts
   without one.
@@ -914,20 +914,24 @@ between them. An app made from an older manifest still has `/relay`,
 
 ## Reminders
 
-A Slack channel reminder that mentions Relay (`/remind #channel "@Relay give me today's status update" every weekday at 7:45am`) fires as a Slackbot message. Relay takes it only in a channel listed under `slack.reminders` in `config/relay.config.yaml`, each with the owner it runs as. Autonomous mode must be on. It answers in a thread on the reminder, like a mention.
+A Slack channel reminder that mentions Relay (`/remind #channel "@Relay give me today's status update" every weekday at 7:45am`) fires as a Slackbot message. Relay takes it only in a saved reminder channel, each with the owner it runs as. Autonomous mode must be on. It answers in a thread on the reminder, like a mention.
 
-```yaml
-slack:
-  reminders:
-    - channel: C0CDW07KZ27 # a channel id, not a name
-      act_as: U0BP0RW8FCH  # an owner's Slack user id
+The list is kept in the shared database, so every laptop on it uses the same one, and a change applies at once:
+
+```bash
+relay channel reminder                                    # the saved channels
+relay channel reminder C0123456789 --as U0123456789       # add one, or change its owner
+relay channel reminder C0123456789 --temp-files           # its tasks may write in the temp folders (--no-temp-files)
+relay channel reminder C0123456789 --remove
 ```
+
+`slack.reminders` in `config/relay.local.yaml` fills the list only the first time; after that the saved list is used and Relay warns if the file differs.
 
 The reminder must be posted by Slackbot, start with "Reminder: " and carry Relay's real mention. Edits, thread replies and Slackbot auto-responses are ignored. It runs in the folder the channel's project or description names, or a repository the text names; if neither is set, it replies that it could not pick a folder. It never asks.
 
 A reminder carries no author, so **anyone who can set a reminder in a listed channel makes Relay run as that owner**. That is why the task it starts is read-only for its whole life, including later replies in its thread:
 
-- Claude only, with no MCP servers. Only reading tools are allowed (Read, Glob, Grep, Bash, Skill, Task and similar); Edit, Write and every MCP tool are refused. The one exception is a channel with `temp_files: true` on its `slack.reminders` entry: its tasks, follow-ups included, may also use Write and Edit on files inside the temp folders (`/tmp` and the system temp folder), links followed. Nothing else changes, and Relay reads the setting when it starts.
+- Claude only, with no MCP servers. Only reading tools are allowed (Read, Glob, Grep, Bash, Skill, Task and similar); Edit, Write and every MCP tool are refused. The one exception is a channel saved with `--temp-files`: its tasks, follow-ups included, may also use Write and Edit on files inside the temp folders (`/tmp` and the system temp folder), links followed. Nothing else changes, and a change to the setting applies at once.
 - Pushes, GitHub writes and every `relay` command are refused with no approval card. Relay's team and team-proposal routes refuse the task too.
 - The thread can't be attached to a terminal chat, and its messages never go to one.
 

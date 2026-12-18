@@ -145,7 +145,7 @@ export async function laptopOwner(pool: Pool, workspaceId: string, configured: s
   throw new NotifyError(
     all.length === 0
       ? 'No owner is mapped in this workspace; add one with `relay principals add --role owner`.'
-      : 'This workspace has several owners, so Relay cannot tell whose laptop this is; set launcher.dm_to to your Slack user id in relay.config.yaml.',
+      : 'This workspace has several owners, so Relay cannot tell whose laptop this is; set launcher.dm_to to your Slack user id in config/relay.local.yaml.',
   )
 }
 

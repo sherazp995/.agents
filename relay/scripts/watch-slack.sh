@@ -14,7 +14,7 @@
 set -uo pipefail
 
 DB_URL="${RELAY_DB_URL:-postgres://relay:relay@localhost:5432/relay}"
-CHANNEL="${RELAY_WATCH_CHANNEL:-D0BPT8XL44Q}"
+CHANNEL="${RELAY_WATCH_CHANNEL:?set RELAY_WATCH_CHANNEL to the Slack channel or DM id to watch}"
 TIMEOUT="${1:-1500}"
 
 latest_run() {

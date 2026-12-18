@@ -25,6 +25,7 @@
  */
 
 import { readAccountPool, RedisCooldownStore } from './autonomous/accounts.js'
+import { reminderAccess } from './reminders/store.js'
 import { loadNames } from './chat/slack/directory-store.js'
 import { withNameLegend } from './chat/slack/directory-text.js'
 import { createSlackDirectory, slackDirectoryClient } from './chat/slack/directory-sync.js'
@@ -1476,7 +1477,7 @@ export type StartOrchestratorOptions = {
   policy: Policy
   /** The runtime config's `autonomous` section; enables thread mentions and requires the kill switch store. */
   autonomous?: RelayConfig['autonomous']
-  /** The runtime config's `slack` section: the channels whose Slackbot reminders start read-only tasks, taken only with autonomous mode on. */
+  /** The runtime config's `slack` section: fills the saved reminder channels the first time. Reminders are taken only with autonomous mode on. */
   slack?: RelayConfig['slack']
   /** What autonomous mode needs beyond the config; required when `autonomous.enabled`. */
   autonomousRuntime?: Omit<AutonomousRuntimeOptions, 'pool' | 'workspaceId' | 'dispatcher' | 'log' | 'config' | 'killSwitch' | 'secrets'>
@@ -1591,6 +1592,8 @@ export async function startOrchestrator(
     home: homedir(),
     host: options.failover?.host ?? null,
   })
+  // Set once the adapter has resolved the workspace, before Slack connects.
+  let reminders: ReturnType<typeof reminderAccess> | undefined
   const { adapter, workspaceId } = await createProductionSlackAdapter(pool, secrets, {
     log,
     folderQuestions,
@@ -1598,7 +1601,7 @@ export async function startOrchestrator(
     shellPassword: shellJobs.passwordPort,
     acceptThreadMentions: autonomousEnabled,
     // A reminder only ever starts a read-only autonomous task, so none is taken without autonomous mode.
-    ...(autonomousEnabled ? { reminderChannels: new Map((options.slack?.reminders ?? []).map((entry) => [entry.channel, entry.act_as])) } : {}),
+    ...(autonomousEnabled ? { reminderChannels: async () => (await reminders?.channels()) ?? new Map<string, string>() } : {}),
     ...(options.autonomousRuntime ? { approvalReceiptKey: options.autonomousRuntime.receiptKey } : {}),
     onApprovalResolved: async (result) => {
       await autonomousRuntime?.onApprovalResolved(result)
@@ -1613,6 +1616,8 @@ export async function startOrchestrator(
   // `relay kill` CLI writes. Autonomous mode refuses to start without it, so
   // a store that cannot be read at startup is fatal there.
   projectWorkspaceId = workspaceId
+  reminders = reminderAccess(pool, workspaceId, log)
+  await reminders.importFrom(options.slack?.reminders ?? [])
 
   const killSwitch = await createKillSwitch({
     runCanceller: cancellationRegistry,
@@ -1669,7 +1674,7 @@ export async function startOrchestrator(
       config: options.autonomous,
       killSwitch,
       secrets,
-      tempFileChannels: new Set((options.slack?.reminders ?? []).filter((entry) => entry.temp_files === true).map((entry) => entry.channel)),
+      allowsTempFiles: reminders.allowsTempFiles,
       ...(teamProposer ? { teamProposer } : {}),
       ...(options.policy.approvals ? { approvalPolicy: options.policy.approvals } : {}),
       ...(options.failover ? { failover: options.failover } : {}),

@@ -2,7 +2,7 @@
 // Records one video per version of a scenario; with --full, also joins them into
 // a single before/after film with title cards. See ../SKILL.md for the format.
 import { chromium } from 'playwright-core';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, execSync, spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, renameSync, writeFileSync, existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
@@ -35,7 +35,7 @@ const BLANK_SHARE = 0.005;
 // The longest an unchanged screen stays in the video, varied so pauses are not all alike.
 const STILL_MS = [1200, 1700];
 
-const USAGE = 'usage: record.mjs <scenario.json> [output-dir] [--captions on|off] [--full]';
+const USAGE = 'usage: record.mjs <scenario.json> [output-dir] [--captions on|off] [--full] [--part name,name]';
 const argv = process.argv.slice(2);
 const fullAt = argv.findIndex((arg) => /^--full(=|$)/.test(arg));
 const fullFlag = fullAt !== -1 && argv.splice(fullAt, 1)[0];
@@ -53,6 +53,9 @@ if (flagAt !== -1) {
     process.exit(2);
   }
 }
+// --part records the named parts of a "parts" scenario again, then joins all of them.
+const partAt = argv.indexOf('--part');
+const redo = partAt === -1 ? [] : String(argv.splice(partAt, 2)[1] ?? '').split(',');
 const [scenarioPath, outArg] = argv;
 if (!scenarioPath) {
   console.error(USAGE);
@@ -68,6 +71,12 @@ const TRIM = scenario.trimWaits !== false;
 const FULL = Boolean(fullFlag) || scenario.full === true;
 const outDir = resolve(outArg || join(dirname(resolve(scenarioPath)), 'video'));
 const viewport = scenario.viewport || { width: 1280, height: 800 };
+const PARTS = Array.isArray(scenario.parts) ? scenario.parts : null;
+// In a joined film, a frozen stretch keeps this much and the rest is cut.
+const FROZEN_KEEP_MS = 1500;
+// A part may show this many blank frames (0.2s), and at a join this share of the picture may differ.
+const BLANK_FRAMES = 5;
+const JOIN_DIFF_SHARE = 0.02;
 // The banner gets its own strip above the page. Captions are burned over the video at bottom centre.
 const frame = { width: viewport.width, height: viewport.height + BANNER_HEIGHT };
 
@@ -344,8 +353,19 @@ function scenarioErrors() {
     errors.push('two versions need one before and one after (label or role)');
   }
   if (new Set(versions.map((v) => slugOf(v.label))).size !== versions.length) errors.push('version labels must differ');
-  const steps = Array.isArray(scenario.steps) ? scenario.steps : [];
-  steps.forEach((step, i) => {
+  const listed = PARTS ? PARTS.flatMap((part) => part.steps || []) : scenario.steps;
+  const steps = Array.isArray(listed) ? listed : [];
+  if (PARTS) {
+    const names = PARTS.map((part) => part.name);
+    if (versions.length !== 1) errors.push('parts need exactly one version');
+    if (names.some((name) => !/^[a-z0-9-]+$/.test(name ?? '')) || new Set(names).size !== names.length) {
+      errors.push('every part needs its own name (lower case letters, digits, dashes)');
+    }
+    if (PARTS.some((part) => !part.steps?.length)) errors.push('every part needs steps');
+    if (CAPTIONS || FULL) errors.push('parts do not support captions or --full');
+    if (redo.some((name) => !names.includes(name))) errors.push(`--part must name parts: ${names.join(', ')}`);
+  } else if (redo.length) errors.push('--part needs a scenario with parts');
+  [...steps, ...(PARTS || []).flatMap((part) => part.setup || [])].forEach((step, i) => {
     if (!ACTIONS[step.action] && !EXPECTATIONS[step.action]) errors.push(`unknown action "${step.action}" in step ${i + 1}`);
     if (step.button !== undefined && !['left', 'right', 'middle'].includes(step.button)) errors.push(`button must be left, right or middle in step ${i + 1}`);
   });
@@ -488,19 +508,21 @@ function captionFor(step, index, total, outcome) {
   return `${prefix}\n${outcome.ok ? 'PASS' : 'FAIL'}: ${outcome.note}`;
 }
 
-async function recordVersion(browser, version) {
-  const slug = slugOf(version.label);
+// part: { name, steps, setup, from, endAt }. from is where the previous part ended; endAt is where the next one starts.
+async function recordVersion(browser, version, part) {
+  const slug = part ? part.name : slugOf(version.label);
+  const from = part?.from;
   const rawDir = join(outDir, 'raw', slug);
   mkdirSync(rawDir, { recursive: true });
   const context = await browser.newContext({
     viewport,
     recordVideo: { dir: rawDir, size: viewport },
-    storageState: version.storageState || scenario.storageState,
+    storageState: from?.storageState || version.storageState || scenario.storageState,
     ignoreHTTPSErrors: true,
   });
   if (HUMAN) await context.addInitScript(CURSOR_SCRIPT);
   const page = await context.newPage();
-  mouse = { x: viewport.width / 2, y: viewport.height / 2 };
+  mouse = from?.mouse || { x: viewport.width / 2, y: viewport.height / 2 };
   const t0 = Date.now();
   // A new page starts without the drawn pointer's position; put it back where the mouse is.
   if (HUMAN) page.on('domcontentloaded', () => page.evaluate(({ x, y }) => window.__videoQaCursor?.(x, y), mouse).catch(() => {}));
@@ -551,12 +573,37 @@ async function recordVersion(browser, version) {
   const cues = [];
   let cuts = [];
   const results = [];
-  const steps = scenario.steps;
+  const steps = part ? part.steps : scenario.steps;
   let aborted = false;
   // Without captions, checks that follow each other are read in one look instead of one pause each.
   let looking = false;
   // When the last action that can start loading returned; a slow passing check cuts everything since then.
   let loadingFrom = null;
+
+  // A later part first gets back to where the previous one ended, off camera: everything up to here is cut.
+  if (from || part?.setup) {
+    try {
+      if (from) await page.goto(from.url, { waitUntil: 'load', timeout: NAVIGATION_TIMEOUT_MS });
+      for (const step of part.setup || []) {
+        page.setDefaultTimeout(step.timeoutMs ?? NAVIGATION_TIMEOUT_MS);
+        if (EXPECTATIONS[step.action]) await EXPECTATIONS[step.action](page, step);
+        else await ACTIONS[step.action](page, step, version.baseUrl, {});
+      }
+      await page.waitForLoadState('networkidle', { timeout: TRAFFIC_WAIT_MS }).catch(() => {});
+      if (from) {
+        await page.evaluate(({ x, y }) => window.scrollTo(x, y), from.scroll);
+        mouse = from.mouse;
+        await page.mouse.move(mouse.x, mouse.y);
+      }
+      await page.waitForTimeout(600);
+    } catch (err) {
+      results.push({ step: 0, action: 'setup', kind: 'action', ok: false, note: `setup failed: ${err.message.split('\n')[0]}` });
+      aborted = true;
+    }
+    cuts.push({ start: 0, end: now() - 200 });
+    navigation = null;
+    traffic = quietTraffic();
+  }
 
   for (const [i, step] of steps.entries()) {
     const start = Date.now() - t0;
@@ -615,6 +662,18 @@ async function recordVersion(browser, version) {
     results.push({ step: i + 1, caption: step.caption, action: step.action, kind, ...(outcome || { ok: true, note: 'done' }) });
   }
 
+  let end;
+  if (part) {
+    // Rest where the next part, already recorded, starts, so the join shows no jump.
+    if (part.endAt && !aborted) {
+      await glide(page, part.endAt.x, part.endAt.y);
+      await page.waitForTimeout(300);
+      if (cues.length) cues.at(-1).end = now();
+    }
+    end = { url: page.url(), mouse, scroll: await page.evaluate(() => ({ x: window.scrollX, y: window.scrollY })),
+      storageState: await context.storageState() };
+  }
+
   // The page alone; the caption strip is added to it with the video.
   // Edge markers along the bottom and right of the viewport prove the page fills the video frame
   // (frameCheck). They are hit-tested invisible first: a page that covers an edge (a modal backdrop, a
@@ -670,7 +729,7 @@ async function recordVersion(browser, version) {
 
   const trimmedMs = Math.round(cuts.reduce((sum, c) => sum + c.end - c.start, 0));
   return { ...version, slug, webm, cues: shifted, cuts, trimmedMs, blankMs, results, aborted, consoleErrors, pageShot,
-    frameCheck: checked, screenshot: join(outDir, `${slug}-final.png`) };
+    frameCheck: checked, screenshot: join(outDir, `${slug}-final.png`), end, ...(part && { file: join('parts', `${slug}.mp4`) }) };
 }
 
 // Some browsers draw the page into only part of the video frame and fill the rest with grey (installed
@@ -798,7 +857,7 @@ function freezes(clip, logName) {
 }
 
 // <id>-before.mp4 and <id>-after.mp4; a version without a role keeps its slug.
-const cleanName = (rec) => `${scenario.id || 'video-qa'}-${rec.role || rec.slug}.mp4`;
+const cleanName = (rec) => rec.file || `${scenario.id || 'video-qa'}-${rec.role || rec.slug}.mp4`;
 const captionedName = (rec) => cleanName(rec).replace(/\.mp4$/, '-captions.mp4');
 
 const secondsOf = (clip) => Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration',
@@ -846,6 +905,107 @@ function summaryLine(rec) {
   return `${rec.label}: ${failed.length} of ${checks.length} checks failed (${failed.map((r) => `step ${r.step}`).join(', ')})`;
 }
 
+// Frozen stretches of a finished clip, in ms, past the part a viewer should see.
+function trimFrozen(clip, logName) {
+  if (!TRIM) return 0;
+  freezes(clip, logName);
+  const log = readFileSync(join(outDir, logName), 'utf8');
+  const ends = [...log.matchAll(/freeze_end: ([\d.]+)/g)].map((m) => Number(m[1]));
+  const cuts = [...log.matchAll(/freeze_start: ([\d.]+)/g)]
+    .map((m, i) => ({ start: Number(m[1]) * 1000 + FROZEN_KEEP_MS, end: (ends[i] ?? secondsOf(clip)) * 1000 - 40 }))
+    .filter((c) => c.end > c.start);
+  if (!cuts.length) return 0;
+  const out = clip.replace(/\.mp4$/, '-trimmed.mp4');
+  ffmpeg(['-i', clip, '-vf', `null${cutFilter(cuts)}`, '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22',
+    '-pix_fmt', 'yuv420p', '-movflags', '+faststart', out]);
+  renameSync(join(outDir, out), join(outDir, clip));
+  return Math.round(cuts.reduce((sum, c) => sum + c.end - c.start, 0));
+}
+
+const blankFrames = (clip) => sampleFrames(join(outDir, clip)).filter(isBlank).length;
+
+// The last frame of each part beside the first frame of the next: what differs there is a visible jump.
+function checkJoins(names) {
+  const joins = [];
+  const pairs = [];
+  for (let i = 1; i < names.length; i += 1) {
+    const last = sampleFrames(join(outDir, 'parts', `${names[i - 1]}.mp4`)).at(-1);
+    const first = sampleFrames(join(outDir, 'parts', `${names[i]}.mp4`))[0];
+    const share = last.filter((value, at) => Math.abs(value - first[at]) > 24).length / last.length;
+    joins.push({ between: [names[i - 1], names[i]], differs: Math.round(share * 1000) / 1000, ok: share <= JOIN_DIFF_SHARE });
+    for (const [name, at] of [[names[i - 1], ['-sseof', '-0.1']], [names[i], []]]) {
+      const png = join('parts', `join-${pairs.length}.png`);
+      ffmpeg([...at, '-i', join('parts', `${name}.mp4`), '-frames:v', '1', '-update', '1', png]);
+      pairs.push(png);
+    }
+  }
+  if (pairs.length) {
+    ffmpeg(['-framerate', '1', '-i', join('parts', 'join-%d.png'), '-vf', `scale=640:-1,tile=2x${joins.length}`, '-frames:v', '1', 'joins.png']);
+  }
+  return joins;
+}
+
+// Records each part that has no passing take yet (or is named by --part), then joins them all.
+async function recordParts(browser) {
+  const version = scenario.versions[0];
+  mkdirSync(join(outDir, 'parts'), { recursive: true });
+  const stateFile = (name) => join(outDir, 'parts', `${name}.json`);
+  const saved = (name) => (existsSync(stateFile(name)) ? JSON.parse(readFileSync(stateFile(name), 'utf8')) : null);
+  const wanted = (name) => redo.includes(name) || !saved(name)?.ok;
+  const takes = [];
+  for (const [i, part] of PARTS.entries()) {
+    if (!wanted(part.name)) {
+      takes.push(saved(part.name));
+      continue;
+    }
+    const before = takes[i - 1];
+    if (i && !before?.end) break;
+    // Only a repeat take resets: on the first one the earlier parts have just built the state.
+    if (part.reset && saved(part.name)) execSync(part.reset, { cwd: dirname(resolve(scenarioPath)), stdio: ['ignore', 2, 2] });
+    const next = PARTS[i + 1]?.name;
+    const rec = await recordVersion(browser, version,
+      { ...part, from: before?.end, endAt: next && !wanted(next) ? saved(next).from?.mouse : null });
+    burnCaptions(rec);
+    const trimmedFrozenMs = trimFrozen(rec.file, `${rec.slug}-freezedetect.txt`);
+    rec.freezes = freezes(rec.file, `${rec.slug}-freezedetect.txt`);
+    contactSheet(rec.file, `${rec.slug}-sheet.png`);
+    const blank = TRIM ? blankFrames(rec.file) : 0;
+    const problems = [
+      rec.aborted && 'a step could not run',
+      rec.results.some((r) => r.kind === 'check' && !r.ok) && 'a check failed',
+      !rec.frameCheck.ok && rec.frameCheck.note,
+      frozen(rec) && 'frozen',
+      blank > BLANK_FRAMES && `${blank} blank frames`,
+    ].filter(Boolean);
+    const take = { name: part.name, ok: !problems.length, problems, seconds: secondsOf(rec.file), trimmedFrozenMs,
+      results: rec.results, consoleErrors: rec.consoleErrors, from: before?.end && { mouse: before.end.mouse }, end: rec.aborted ? null : rec.end };
+    writeFileSync(stateFile(part.name), JSON.stringify(take));
+    takes.push(take);
+    if (rec.aborted) break;
+  }
+
+  const redoList = PARTS.map((part, i) => (takes[i]?.ok ? null : part.name)).filter(Boolean);
+  const report = { title: scenario.title, verdict: 'INCOMPLETE', automated: true, video: null, redo: redoList, joins: [],
+    parts: takes.map(({ name, ok, problems, seconds, trimmedFrozenMs, results, consoleErrors }) =>
+      ({ name, ok, problems, seconds, trimmedFrozenMs, results, consoleErrors })) };
+  if (!redoList.length) {
+    const names = PARTS.map((part) => part.name);
+    const video = `${scenario.id || 'video-qa'}-${roleOf(version) || 'after'}.mp4`;
+    ffmpeg([...names.flatMap((name) => ['-i', join('parts', `${name}.mp4`)]), '-filter_complex', `concat=n=${names.length}:v=1[v]`,
+      '-map', '[v]', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', video]);
+    report.joins = checkJoins(names);
+    report.trimmedFrozenMs = trimFrozen(video, 'joined-freezedetect.txt');
+    report.freezes = freezes(video, 'joined-freezedetect.txt');
+    report.blankFrames = TRIM ? blankFrames(video) : 0;
+    contactSheet(video, 'joined-sheet.png');
+    report.video = join(outDir, video);
+    report.seconds = secondsOf(video);
+    const bad = report.joins.some((j) => !j.ok) || frozen(report) || report.blankFrames > BLANK_FRAMES;
+    report.verdict = bad ? 'INCOMPLETE' : 'WORKING';
+  }
+  return report;
+}
+
 const browser = await chromium.launch({
   // Playwright's Chromium by default; VIDEO_QA_CHANNEL=chrome uses installed Chrome, whose headless
   // mode on macOS drew the page into only part of the video frame.
@@ -854,6 +1014,12 @@ const browser = await chromium.launch({
   // Human pacing sets its own timing; a per-call delay on top made every glide and keystroke crawl.
   slowMo: scenario.slowMo ?? (scenario.pace === 'fast' ? 200 : 0),
 });
+if (PARTS) {
+  const report = await recordParts(browser).finally(() => browser.close());
+  writeFileSync(join(outDir, 'results.json'), JSON.stringify(report, null, 2));
+  console.log(JSON.stringify({ ...report, parts: report.parts.map(({ results, consoleErrors, ...part }) => part) }, null, 2));
+  process.exit(report.verdict === 'WORKING' ? 0 : 2);
+}
 const recordings = [];
 try {
   for (const version of scenario.versions) {

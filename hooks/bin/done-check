@@ -333,50 +333,42 @@ def check_instructions(turn, root, committed_head, session_id=None):
     request = '\n\n'.join(prompt.strip()[:REQUEST_LIMIT] for prompt in turn['prompts'])
     incidents = incidents_text(turn)
     if incidents:
-        incident_item = f'''
-4. The turn's incidents, possible mistakes to learn from (each cut at {INCIDENT_LIMIT} characters):
+        incident_block = f"""## Incidents (possible mistakes to learn from; each cut at {INCIDENT_LIMIT} characters)
 <<<
 {incidents}
->>>'''
-        lessons_report = '''
-- LESSONS: each real incident (the user correcting the agent, a failure the agent caused, a fix after a review found its bug; not an expected failure such as a test run red before its fix) with the memory file that holds its lesson (under ~/.claude/projects/*/memory/ or ~/.agents/memory/), or MISSING.'''
-        lessons_fix = ' Save each MISSING lesson as a memory following rule 58 in ~/.agents/AGENTS-RULES.md, as you fix a MISSING request part, before the DONE-CHECK line.'
+>>>"""
     else:
-        incident_item = "\n4. The turn has no incidents (no later prompts, failed commands or edits after a review), so the check skips LESSONS."
-        lessons_report = lessons_fix = ''
+        incident_block = "## Incidents\nThe turn has no incidents (no later prompts, failed commands or edits after a review), so skip LESSONS."
     run_dir = autonomous_run(session_id)
-    policy = autonomous_policy(run_dir) if run_dir else ''
-    keep_run = (f' In this autonomous run delete only temp files: keep the run directory {run_dir} and its deliverables.'
-                if run_dir else '')
+    autonomous_block = ''
+    if run_dir:
+        autonomous_block = (f"\n\n## Autonomous run\n{autonomous_policy(run_dir).strip()}\n"
+                            f"In this autonomous run delete only temp files: keep the run directory {run_dir} and its deliverables.")
     if docs_only(root, committed_head):
-        opening = '''DONE-CHECK: this task looks finished. Before it counts as done, check it once against the request.
-
-The change touches only prose files, so do the check yourself, from the inputs below rather than from what you remember intending: reread the request, read the whole change and rerun the check commands. Use these inputs:'''
+        mode = 'Mode: prose-only (the change touches only prose files: do the check yourself)'
     else:
-        opening = '''DONE-CHECK: this task looks finished. Before it counts as done, verify it once with a fresh checker.
+        mode = 'Mode: code (the change touches code or config: use a fresh read-only subagent)'
+    return f"""# Done-check data for this turn
+Follow the done-check skill (~/.agents/skills/done-check/SKILL.md) with these facts.
 
-The change touches code or config, so start one fresh read-only subagent (Claude Code: the Agent tool, general-purpose; Codex: a new subagent, or if you have none, redo the check yourself from scratch). Give it only:'''
-    return f'''{opening}
-1. The user's request, verbatim (each prompt cut at {REQUEST_LIMIT} characters), plus any plan the user approved earlier in this conversation. This turn's prompts, in order:
+{mode}
+
+## The user's request, verbatim (each prompt cut at {REQUEST_LIMIT} characters), plus any plan the user approved earlier in this conversation. This turn's prompts, in order:
 <<<
 {request}
 >>>
-2. The change: {change}.
-3. The check commands from the plan (specs, linters, migrations), if any.{incident_item}
 
-The check is read-only and reports:
-- COMPLETION: each part of the request as DONE or MISSING, with file:line evidence.
-- CORRECTNESS: each check command rerun with its exit code; bugs or wrong files in the full diff; any claim the diff contradicts; changes no request or plan covers.
-- RULES (59 and 60 in ~/.agents/AGENTS-RULES.md): a code change with behaviour and no test or command that proves it, unless the final message says no check was possible and what was verified instead; a request part open to more than one reading that was built one way while the final message never names the reading taken.
-- MEMORY: run `agents-hub memory show --cwd {root}` and read only the memories whose one-line hook touches this request or change; each one that applies, FOLLOWED or BROKEN with file:line evidence.{lessons_report}
+## The change
+{change}.
 
-Then fix every MISSING item, every real correctness finding, every RULES finding (add the missing check and run it, or name the reading taken) and every BROKEN memory, rerun the affected checks, and keep the commit rules (amend when git-guard says so).{lessons_fix} If a fix needs the user's decision, do not guess: end with OPEN and name it.{policy}
+## Check commands
+The check commands from the plan (specs, linters, migrations), if any.
 
-Only when you will end with PASS: first follow the storage-cleanup skill (~/.agents/skills/storage-cleanup/SKILL.md) in its end-of-task mode, and write its one-line result just above the DONE-CHECK line. Ending with OPEN skips it, so the open work keeps its files.{keep_run}
-End your final message with exactly one line:
-DONE-CHECK: PASS
-or
-DONE-CHECK: OPEN: <what is still open, one line>'''
+## Memory command
+`agents-hub memory show --cwd {root}`
+
+{incident_block}{autonomous_block}
+"""
 
 
 def verdict(event):
@@ -432,7 +424,29 @@ def verdict(event):
     return {'decision': 'deny', 'reason': check_instructions(turn, root, committed_head, event['session_id'])}
 
 
+def shorten(result, session_id):
+    """Writes this turn's check facts to a file and returns a short reason that points at it, so the
+    terminal shows a few lines instead of the whole request and checklist."""
+    file = state_file(session_id).with_suffix('.md')
+    try:
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(result['reason'])
+    except OSError:
+        # cannot write the file: show the facts inline, with the pointer to the skill
+        return {**result, 'reason': 'DONE-CHECK: invoke the done-check skill (Skill tool, skill: done-check) and follow it with these facts. End your final message with the full answer to the user, then exactly one line: DONE-CHECK: PASS or DONE-CHECK: OPEN: <one line>.\n\n' + result['reason']}
+    short = f'''DONE-CHECK: this task looks finished. Before it counts as done, it needs one check.
+
+Invoke the done-check skill (Skill tool, skill: done-check) and follow it with this turn's facts in {file}. When a checker subagent is needed, tell it to read that file and the skill itself; do not paste them.
+
+Your final message is the one the user sees, so first write the full answer to the user's request again in it, never only "see above". Then end with exactly one line:
+DONE-CHECK: PASS
+or
+DONE-CHECK: OPEN: <what is still open, one line>'''
+    return {**result, 'reason': short}
+
+
 if __name__ == '__main__':
-    result = verdict(json.loads(sys.stdin.read() or '{}'))
+    event = json.loads(sys.stdin.read() or '{}')
+    result = verdict(event)
     if result:
-        print(json.dumps(result))
+        print(json.dumps(shorten(result, event['session_id'])))

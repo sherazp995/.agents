@@ -81,8 +81,8 @@ export type RoleHooks = {
 export type FailoverRunnerOptions = HostRegistration & {
   readonly pool: Pool
   readonly log: Logger
-  /** The Slack reminder channels this laptop's config lists (README, "Reminders"). */
-  readonly reminderChannels?: readonly string[]
+  /** The saved Slack reminder channels (README, "Reminders"), published so a reminder is steered here. */
+  readonly reminderChannels?: () => Promise<readonly string[]>
   readonly timings?: Partial<FailoverTimings>
   /** Wall clock in milliseconds; injected by tests. */
   readonly now?: () => number
@@ -93,7 +93,7 @@ export type FailoverRunnerOptions = HostRegistration & {
 export class FailoverRunner implements FailoverGate {
   readonly host: string
   readonly #registration: HostRegistration
-  readonly #reminderChannels: readonly string[]
+  readonly #reminderChannels: () => Promise<readonly string[]>
   readonly #db: LeaseDb
   readonly #log: Logger
   readonly #timings: FailoverTimings
@@ -118,7 +118,7 @@ export class FailoverRunner implements FailoverGate {
   constructor(options: FailoverRunnerOptions) {
     this.host = options.name
     this.#registration = { name: options.name, home: options.home, buildMigration: options.buildMigration, preferred: options.preferred }
-    this.#reminderChannels = options.reminderChannels ?? []
+    this.#reminderChannels = options.reminderChannels ?? (async () => [])
     this.#log = options.log
     this.#timings = { ...DEFAULT_FAILOVER_TIMINGS, ...options.timings }
     this.#db = boundedLeaseDb(options.pool, this.#timings.queryMs)
@@ -133,9 +133,9 @@ export class FailoverRunner implements FailoverGate {
     await registerHost(this.#db, this.#registration)
   }
 
-  /** Publishes this laptop's reminder channels; run once migrations have added the column. */
+  /** Publishes the saved reminder channels; run once migrations have added the column. */
   async publish(): Promise<void> {
-    await publishReminderChannels(this.#db, this.host, this.#reminderChannels)
+    await publishReminderChannels(this.#db, this.host, await this.#reminderChannels())
   }
 
   isDefault(): boolean {

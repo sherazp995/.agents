@@ -50,7 +50,7 @@ import type { ShellPasswordContext } from './shell-password.js'
 import type { ShellReplyPort } from '../../shell/types.js'
 import { routeNoteOf } from '../../failover/route.js'
 import { buildChatFiles, composeThreadRef, IGNORED_MESSAGE_SUBTYPES, RecentEventWindow } from './events.js'
-import { reminderActAs, type ReminderChannels } from './reminder.js'
+import { reminderActAs, SLACKBOT_USER_ID, type ReminderChannels } from './reminder.js'
 import type {
   DirectCommandRequest,
   SlackAdapterCreateOptions,
@@ -177,7 +177,7 @@ export class SlackAdapter implements ChatAdapter {
   readonly #resolvePrincipalId: (platformUserId: string) => Promise<string | null>
   readonly #isKnownSession: (threadRef: string) => Promise<boolean>
   readonly #acceptThreadMentions: boolean
-  readonly #reminderChannels: ReminderChannels
+  readonly #reminderChannels: () => Promise<ReminderChannels>
   readonly #isOwner: (platformUserId: string) => Promise<boolean>
   readonly #onDirectCommand: (request: DirectCommandRequest) => Promise<void>
   readonly #sleep: (ms: number) => Promise<void>
@@ -284,7 +284,7 @@ export class SlackAdapter implements ChatAdapter {
       isOwner: options.isOwner ?? (async () => false),
       isKnownSession: options.isKnownSession ?? (async () => false),
       acceptThreadMentions: options.acceptThreadMentions ?? false,
-      reminderChannels: options.reminderChannels ?? new Map(),
+      reminderChannels: options.reminderChannels ?? (async () => new Map()),
       resolveApprovalInteraction: options.resolveApprovalInteraction ?? (async () => undefined),
       listRecentSessions: options.listRecentSessions ?? (async () => []),
       // Refuses rather than silently doing nothing when no handler is
@@ -603,7 +603,8 @@ export class SlackAdapter implements ChatAdapter {
     // first meant one housekeeping envelope could burn it and silently drop
     // the real user message that followed, with no error anywhere: a
     // dropped prompt, indistinguishable from Relay ignoring someone.
-    const reminderUser = reminderActAs(event, { channel, ts, botUserId: this.#botUserId, channels: this.#reminderChannels })
+    // The list is read only for Slackbot's messages, so ordinary traffic costs no query.
+    const reminderUser = event.user === SLACKBOT_USER_ID ? reminderActAs(event, { channel, ts, botUserId: this.#botUserId, channels: await this.#reminderChannels() }) : undefined
     if (reminderUser !== undefined) {
       await this.#handleReminder(event, channel, ts, reminderUser, envelope.body)
       return
@@ -707,7 +708,7 @@ export class SlackAdapter implements ChatAdapter {
     const dedupeKey = `${channel}:${ts}`
     if (this.#recentEvents.has(dedupeKey)) return
     if (!(await this.#isOwner(actAs))) {
-      this.#log?.warn({ channel, platformUserId: actAs }, 'SlackAdapter: ignored a Slackbot reminder; slack.reminders names a user who is not an owner')
+      this.#log?.warn({ channel, platformUserId: actAs }, 'SlackAdapter: ignored a Slackbot reminder; the saved reminder channel names a user who is not an owner')
       return
     }
     const chatEvent = await this.#buildChatEvent(event, channel, ts, actAs, body)

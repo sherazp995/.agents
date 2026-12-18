@@ -55,6 +55,8 @@ command -v node >/dev/null 2>&1 || fail "node not found"
 (cd "$root" && pnpm install --frozen-lockfile) >> "$log" 2>&1 || fail "pnpm install failed"
 (cd "$root" && pnpm exec tsc -p tsconfig.json --noEmitOnError) >> "$log" 2>&1 || fail "the build failed"
 (cd "$root" && node scripts/copy-assets.mjs) >> "$log" 2>&1 || fail "copying the build assets failed"
+# Before the restart, which would otherwise start without the settings that left the shared config.
+(cd "$root" && node scripts/move-local-settings.mjs) >> "$log" 2>&1 || fail "moving this laptop's settings into config/relay.local.yaml failed"
 
 if ! restarted=$("$root/bin/relay-restart" 2>> "$log"); then
   # Not fail(): the new build is already in place, only the restart was refused.

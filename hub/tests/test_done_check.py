@@ -89,21 +89,27 @@ class DoneCheckTest(unittest.TestCase):
     def test_a_done_claim_asks_for_one_completion_and_correctness_check_with_the_request(self):
         result = self.edit_and_claim()
         self.assertEqual(result['decision'], 'deny')
-        for words in ('COMPLETION', 'CORRECTNESS', 'RULES (59 and 60', f'memory show --cwd {self.repo.resolve()}',
-                      'add the export button', '`git diff HEAD`', 'DONE-CHECK: PASS'):
+        for words in (f'memory show --cwd {self.repo.resolve()}', 'add the export button', '`git diff HEAD`',
+                      'skills/done-check/SKILL.md'):
             self.assertIn(words, result['reason'])
+        skill = self.skill()
+        for words in ('COMPLETION', 'CORRECTNESS', 'RULES (59 and 60', 'MEMORY', 'DONE-CHECK: PASS'):
+            self.assertIn(words, skill)
+
+    def skill(self):
+        return (hook.HUB / 'skills' / 'done-check' / 'SKILL.md').read_text()
 
     def test_a_code_change_gets_a_fresh_checker(self):
         reason = self.edit_and_claim()['reason']
-        self.assertIn('verify it once with a fresh checker', reason)
-        self.assertIn('start one fresh read-only subagent', reason)
-        self.assertNotIn('so do the check yourself', reason)
+        self.assertIn('Mode: code', reason)
+        self.assertIn('fresh read-only subagent', reason)
+        self.assertNotIn('prose-only', reason)
 
     def test_a_prose_only_change_is_checked_by_the_agent_itself(self):
         (self.repo / 'README.md').write_text('# Export\n')
         reason = self.stop(prompt(), tool('Write', file_path=str(self.repo / 'README.md')),
                            said('Done: the README explains the export.'))['reason']
-        self.assertIn('so do the check yourself', reason)
+        self.assertIn('Mode: prose-only', reason)
         self.assertNotIn('fresh read-only subagent', reason)
 
     def test_a_txt_file_such_as_requirements_gets_a_fresh_checker(self):
@@ -247,7 +253,7 @@ class DoneCheckTest(unittest.TestCase):
                            result('Exit code 1\nFAILED (errors=1)', is_error=True),
                            prompt('no, keep the old header'), tool('Edit', file_path=str(self.repo / 'a.py')),
                            said('Done.'))['reason']
-        for words in ('LESSONS', 'no, keep the old header', '`python3 -m unittest a_test` gave: Exit code 1'):
+        for words in ('## Incidents (possible mistakes', 'no, keep the old header', '`python3 -m unittest a_test` gave: Exit code 1'):
             self.assertIn(words, reason)
 
     def test_a_codex_correction_and_failed_command_reach_the_checker_as_incidents(self):
@@ -255,7 +261,7 @@ class DoneCheckTest(unittest.TestCase):
                            codex_output('Chunk ID: a1\nProcess exited with code 2\nOutput:\nTypeError'),
                            codex_message('user', 'that broke the import, revert it'),
                            codex_exec('git commit --amend --no-edit'), codex_message('assistant', 'Done.'))['reason']
-        for words in ('LESSONS', 'that broke the import, revert it', '`npm test` gave: Chunk ID: a1'):
+        for words in ('## Incidents (possible mistakes', 'that broke the import, revert it', '`npm test` gave: Chunk ID: a1'):
             self.assertIn(words, reason)
 
     def test_an_edit_after_a_review_result_is_an_incident(self):
@@ -305,13 +311,29 @@ class DoneCheckTest(unittest.TestCase):
         self.assertNotIn('The latest prompt was', reason)
 
     def test_a_pass_runs_storage_cleanup_first_and_its_line_sits_above_the_done_check_line(self):
-        reason = self.edit_and_claim()['reason']
+        reason = self.skill()
         self.assertIn('Only when you will end with PASS: first follow the storage-cleanup skill', reason)
         self.assertIn('end-of-task mode', reason)
         self.assertIn('just above the DONE-CHECK line', reason)
         self.assertIn('Ending with OPEN skips it', reason)
         # The cleanup step comes before the closing instruction, which stays the last thing the agent reads.
-        self.assertLess(reason.index('storage-cleanup'), reason.index('End your final message with exactly one line'))
+        self.assertLess(reason.index('storage-cleanup'), reason.index('Then end with exactly one line'))
+
+    def test_the_terminal_gets_a_short_message_that_names_the_skill_and_the_facts_file(self):
+        full = self.edit_and_claim()
+        shown = hook.shorten(full, 's1')
+        path = Path(shown['reason'].split('facts in ')[1].split('. When a checker')[0])
+        self.assertEqual(path.read_text(), full['reason'])
+        self.assertLess(len(shown['reason']), 800)
+        self.assertIn('Skill tool, skill: done-check', shown['reason'])
+        self.assertNotIn('add the export button', shown['reason'])
+        self.assertIn('write the full answer to the user\'s request again', shown['reason'])
+        self.assertTrue(shown['reason'].endswith('DONE-CHECK: OPEN: <what is still open, one line>'))
+
+    def test_the_agent_is_told_to_repeat_the_answer_in_its_final_message(self):
+        reason = self.skill()
+        self.assertIn("write the full answer to the user's request again, in the final message itself", reason)
+        self.assertLess(reason.index('write the full answer'), reason.index('Then end with exactly one line'))
 
     def test_the_chat_that_owns_a_here_run_gets_the_policy(self):
         runs = self.dir / 'runs'

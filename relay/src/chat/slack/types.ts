@@ -215,8 +215,8 @@ export type SlackAdapterOptions = {
    * `autonomous.enabled`.
    */
   acceptThreadMentions?: boolean
-  /** Channels whose Slackbot reminders Relay takes, each with the owner it runs as (config `slack.reminders`, src/chat/slack/reminder.ts). None by default. */
-  reminderChannels?: ReminderChannels
+  /** Channels whose Slackbot reminders Relay takes, each with the owner it runs as (`relay channel reminder`, src/reminders/store.ts), read when a reminder arrives. None by default. */
+  reminderChannels?: () => Promise<ReminderChannels>
   /**
    * Resolves a Block Kit approval interaction (a button click or a modal
    * submission), per the Task 4 brief's "receive Block Kit interactions."
@@ -315,7 +315,7 @@ export type SlackAdapterDeps = {
   isOwner: (platformUserId: string) => Promise<boolean>
   isKnownSession: (threadRef: string) => Promise<boolean>
   acceptThreadMentions: boolean
-  reminderChannels: ReminderChannels
+  reminderChannels: () => Promise<ReminderChannels>
   resolveApprovalInteraction: (request: ApprovalInteractionRequest) => Promise<ResolveApprovalResult | undefined>
   listRecentSessions: (limit: number) => Promise<readonly EngineSession[]>
   onDirectCommand: (request: DirectCommandRequest) => Promise<void>

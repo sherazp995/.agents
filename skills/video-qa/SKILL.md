@@ -91,12 +91,33 @@ To share several recordings as one file, join their clean clips and nothing else
 ffmpeg -i <first>.mp4 -i <second>.mp4 -filter_complex concat=n=2:v=1[v] -map '[v]' -c:v libx264 -pix_fmt yuv420p -movflags +faststart <joined>.mp4
 ```
 
+## 4b. Record in parts (slow or stuck takes)
+
+When a take has a stuck or blank stretch, or a flow is long or slow to reach, do not record the whole video again. Replace `steps` with `parts` and record part by part; only the failing part is recorded again.
+
+First find why it stuck. A browser far from the server (a tunnel with high latency) loads for tens of seconds in every take: run the recorder on the server's machine instead.
+
+```json
+"parts": [
+  { "name": "open", "steps": [ "..." ] },
+  { "name": "accept", "reset": "./reseed.sh",
+    "setup": [ { "action": "click", "selector": "text=Suggested" } ], "steps": [ "..." ] }
+]
+```
+
+- Each part starts at the URL, login state, scroll and pointer position where the previous one ended, in the same viewport. `setup` steps run off camera and restore what those do not carry (open tab, open panel, unsaved edit). They are cut from the clip.
+- `reset` is a shell command (run in the scenario's folder) that restores data, such as a re-seed. It runs only before a repeat take of that part; `setup` must then bring the screen back to the part's starting state. When a part used up data an earlier part created, retake them together (`--part edit,accept`), with the reset on the earlier one.
+- Run the same command again to record only the parts without a passing take. `--part accept` (or `a,b`) forces those again, for example after editing their steps.
+- A part fails on an action or check that fails, a blank stretch or a freeze. Frozen stretches are first cut down to 1.5s (`trimmedFrozenMs`); with `"trimWaits": false` nothing is cut.
+- When every part passes, they are joined into `<id>-after.mp4`, which is trimmed and checked again. `results.json` lists `redo` (failing parts) and `joins`; a join whose two frames differ visibly makes the verdict INCOMPLETE. Read `joins.png`, `joined-sheet.png` and the step 7 sheets.
+- Parts take one version, without captions or `--full`. Say when posting that the video is joined from parts.
+
 ## 5. Never look stuck
 
 - No hold over about 2s unless the caption needs reading time (up to 2.5s, see above). The action's own motion counts toward the hold.
 - Page loads and network waits are cut, with a short blink kept at each end; a blank or white page is never recorded (see the list above).
 - Every action has a timeout (5s by default). A missing selector fails fast and the verdict is INCOMPLETE; the recorder never sits on a frozen frame.
-- The recorder runs `freezedetect=n=0.003:d=2` on each finished clip and writes `<slug>-freezedetect.txt` and `freezes` in `results.json`. A freeze over 2.8s (a reading hold plus its pause is the longest allowed) makes the verdict INCOMPLETE. To run it by hand: `ffmpeg -i out.mp4 -vf "freezedetect=n=0.003:d=2" -map 0:v -f null - 2>&1 | grep freeze_`. When it finds one, fix the scenario (a missing content check, a padding `wait`) and record again. Do not just cut the frames.
+- The recorder runs `freezedetect=n=0.003:d=2` on each finished clip and writes `<slug>-freezedetect.txt` and `freezes` in `results.json`. A freeze over 2.8s (a reading hold plus its pause is the longest allowed) makes the verdict INCOMPLETE. To run it by hand: `ffmpeg -i out.mp4 -vf "freezedetect=n=0.003:d=2" -map 0:v -f null - 2>&1 | grep freeze_`. When it finds one, fix the scenario (a missing content check, a padding `wait`) and record again. Do not just cut the frames of a whole take by hand; to redo only the stuck stretch, use parts (4b).
 - Look at the contact sheet and one full-size frame from each clip before reporting.
 
 ## 6. Read the verdict and check the video
