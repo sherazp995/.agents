@@ -38,7 +38,7 @@ import type { Placement } from '../failover/ownership.js'
 import { ALWAYS_ACTIVE, type FailoverGate } from '../failover/types.js'
 import { killProcessGroup, processGroupAlive } from '../process/gated-spawn.js'
 import { scrubSecrets } from '../secrets/scrubber.js'
-import type { Names } from '../chat/slack/directory-text.js'
+import { hiddenNote, type Names } from '../chat/slack/directory-text.js'
 import { buildTurnPrompt, renderNewMessages } from './prompt.js'
 import {
   acquireLease,
@@ -431,7 +431,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     if (task.readOnly || !deps.effects.deliverToOpenChat || task.pendingEvents.length === 0) return false
     const fileOf = new Map(task.files.map((file) => [file.slackFileId, file]))
     const files = task.pendingEvents.flatMap((event) => event.fileIds.flatMap((id) => fileOf.get(id) ?? []))
-    if (!(await deps.effects.deliverToOpenChat(task, renderNewMessages(task.pendingEvents, files, await deps.effects.names?.())))) return false
+    const names = await deps.effects.names?.()
+    // An open chat gets no turn prompt, so what a channel hiding names asks of it goes with the messages.
+    const note = hiddenNote(names, task.pendingEvents[0]?.ref.channel)
+    const messages = renderNewMessages(task.pendingEvents, files, names)
+    if (!(await deps.effects.deliverToOpenChat(task, note === null ? messages : `${note}\n\n${messages}`))) return false
     await consumeTurnInput(deps.pool, lease, { eventIds: task.pendingEvents.map((event) => event.id), notesRead: 0, dueAt })
     return true
   }
@@ -450,11 +454,12 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     let session: Promise<unknown> = Promise.resolve()
     try {
       const names = await deps.effects.names?.()
+      const channel = (await deps.replyRef(task)).channel
       result = await deps.effects.runTurn({
         task,
         lease,
-        prompt: buildTurnPrompt(task, notes, null, names),
-        freshPrompt: async () => buildTurnPrompt(task, notes, await deps.effects.threadHistory?.(task, firstPendingTs(task)) ?? null, names),
+        prompt: buildTurnPrompt(task, notes, null, names, channel),
+        freshPrompt: async () => buildTurnPrompt(task, notes, await deps.effects.threadHistory?.(task, firstPendingTs(task)) ?? null, names, channel),
         signal,
         recordWorker: (pid, pgid) => recordWorker(deps.pool, lease, pid, pgid, gate.host),
         inbox,

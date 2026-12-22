@@ -366,6 +366,19 @@ describe('autonomous scheduler', () => {
     expect(await loadTask(pool, task.id)).toMatchObject({ pendingEvents: [], nextWakeupAt: null })
   })
 
+  it('tells an open chat who it works for when its channel hides names', async () => {
+    const { workspaceId, task } = await newTask('check the deploy')
+    const channel = (await loadTask(pool, task.id))?.pendingEvents[0]?.ref.channel ?? ''
+    const h = harness([])
+    const delivered: string[] = []
+    h.effects.deliverToOpenChat = async (_task, text) => delivered.push(text) > 0
+    h.effects.names = async () => ({ people: new Map(), channels: new Map(), principals: new Map(), hidden: new Map([[channel, { callThem: 'Hassan' }]]) })
+
+    await scheduler(workspaceId, h).tick()
+
+    expect(delivered[0]).toContain('call that person Hassan')
+  })
+
   it("never sends a reminder's read-only task to an open terminal chat: its own limited worker answers", async () => {
     const { workspaceId, task } = await newTask('check the deploy')
     await pool.query('UPDATE autonomous_tasks SET read_only = true WHERE id = $1', [task.id])

@@ -180,7 +180,12 @@ export async function startAutonomousRuntime(options: AutonomousRuntimeOptions):
     log,
   })
   const spawnSetup = { claudeBin: config.claude_bin, codexBin: config.codex_bin, hookCommand, hookUrl: bridge.url }
-  const spawnPlan = async (params: SpawnPlanParams): Promise<SpawnPlan | SpawnRefusal> => planTurnWithEnv(spawnSetup, sessionEnvs, await threadRefOf(params.context.task), params)
+  const spawnPlan = async (params: SpawnPlanParams): Promise<SpawnPlan | SpawnRefusal> => {
+    const threadRef = await threadRefOf(params.context.task)
+    const plan = await planTurnWithEnv(spawnSetup, sessionEnvs, threadRef, params)
+    // `relay live who` reads it, to show a chat only what its own channel allows.
+    return 'kind' in plan ? plan : { ...plan, env: { ...plan.env, RELAY_CHANNEL: threadRef?.split(':')[0] ?? '' } }
+  }
 
   const turnDeps: TurnRunnerDeps = {
     pool,
@@ -251,7 +256,7 @@ export async function startAutonomousRuntime(options: AutonomousRuntimeOptions):
       async threadHistory(task, beforeTs) {
         try {
           const reply = await replyRef(task)
-          return renderThreadHistory(await threadReplies(reply.channel, reply.thread ?? ''), beforeTs, await names())
+          return renderThreadHistory(await threadReplies(reply.channel, reply.thread ?? ''), beforeTs, await names(), reply.channel)
         } catch (error) {
           // A thread that cannot be read leaves the worker with the new messages only.
           log.warn({ err: error, taskId: task.id }, 'could not read the Slack thread for a fresh session')

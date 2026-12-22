@@ -9,7 +9,7 @@
  */
 
 import { WebClient } from '@slack/web-api'
-import { personLabel, withNames, type Names } from '../chat/slack/directory-text.js'
+import { inChannel, personLabel, withNames, type Names } from '../chat/slack/directory-text.js'
 import { withoutExtensionLines } from './extension-token.js'
 
 export type ThreadMessage = { ts: string; text: string; user?: string; bot: boolean }
@@ -37,7 +37,8 @@ export function slackThreadReplies(botToken: string): FetchThreadReplies {
 }
 
 /** The messages before `beforeTs` (the first one the worker gets anyway), newest kept when trimmed with a first line saying how many were left out, without extension token or profile words; null when there are none. */
-export function renderThreadHistory(messages: readonly ThreadMessage[], beforeTs: string | null, names?: Names): string | null {
+export function renderThreadHistory(messages: readonly ThreadMessage[], beforeTs: string | null, all?: Names, channelId?: string): string | null {
+  const names = inChannel(all, channelId)
   const earlier = messages.filter((message) => beforeTs === null || Number(message.ts) < Number(beforeTs))
   const lines = earlier.slice(-MAX_MESSAGES).map((message) => `- ${author(message, names)}: ${withNames(withoutExtensionLines(message.text), names)}`)
   while (lines.length > 1 && lines.join('\n').length > MAX_CHARS) lines.shift()

@@ -15,6 +15,22 @@ export type Names = {
   readonly channels: ReadonlyMap<string, Channel>
   /** Relay principal id to Slack user id. */
   readonly principals: ReadonlyMap<string, string>
+  /** Channels whose chats see no names, by channel id. */
+  readonly hidden?: ReadonlyMap<string, HiddenChannel>
+}
+
+/** `userId` is the person the chat works for there, called `callThem` when that is set. */
+export type HiddenChannel = { readonly userId?: string; readonly callThem?: string }
+
+/** The names as a chat in this channel may see them: unchanged unless the channel hides names. */
+export function inChannel(names: Names, channelId: string | undefined): Names
+export function inChannel(names: Names | undefined, channelId: string | undefined): Names | undefined
+export function inChannel(names: Names | undefined, channelId: string | undefined): Names | undefined {
+  const rule = channelId === undefined ? undefined : names?.hidden?.get(channelId)
+  if (names === undefined || rule === undefined) return names
+  const people = new Map([...names.people].map(([id, person]) => [id, id === names.self || person.isBot ? person : { name: 'teammate', isBot: false }]))
+  if (rule.userId !== undefined && rule.callThem !== undefined) people.set(rule.userId, { name: rule.callThem, isBot: false })
+  return { ...names, people }
 }
 
 const MAX_NAME = 80
@@ -74,8 +90,19 @@ export function withNameLegend(text: string, names: Names | undefined, senderPri
   return legend === null ? text : `${text}\n\n${legend}`
 }
 
+/** What any chat answering a channel that hides names is told; null for every other channel. */
+export function hiddenNote(names: Names | undefined, channelId: string | undefined): string | null {
+  const rule = channelId === undefined ? undefined : names?.hidden?.get(channelId)
+  if (rule === undefined) return null
+  const code = rule.userId === undefined ? '' : ` (<@${rule.userId}>)`
+  const called = rule.callThem === undefined ? undefined : cleanName(rule.callThem)
+  const mine = called === undefined ? '' : ` You work for ${called}${code}: call that person ${called}, and write and sign the work under that name only.`
+  return `Nobody's Slack name is shown in this channel.${mine} Never use any other name for a person here, even one you have seen elsewhere.`
+}
+
 /** What a chat is told about itself and the channel it is answering in. */
-export function slackContext(names: Names | undefined, channelId: string | undefined, senderPrincipalId?: string): string | null {
+export function slackContext(all: Names | undefined, channelId: string | undefined, senderPrincipalId?: string): string | null {
+  const names = inChannel(all, channelId)
   const lines: string[] = []
   if (names?.self !== undefined) {
     lines.push(
@@ -95,6 +122,8 @@ export function slackContext(names: Names | undefined, channelId: string | undef
     const more = channel.members.length > shown.length ? ` and ${channel.members.length - shown.length} more` : ''
     lines.push(`This conversation is in the channel below, with these members:\n${renderForModel(wrapUntrusted(`${channelLabel(names, channel.id)}: ${shown.join(', ')}${more}`))}`)
   }
+  const note = hiddenNote(all, channelId)
+  if (note !== null) lines.push(note)
   return lines.length === 0 ? null : lines.join('\n')
 }
 

@@ -332,6 +332,12 @@ export const relayConfigSchema = z
     // autonomous mode.
     slack: z
       .object({
+        // Channels whose chats see no Slack names (src/chat/slack/hidden-names.ts): this
+        // laptop's user (launcher.dm_to) is `call_me` there, everyone else (and that user
+        // without `call_me`) a teammate.
+        hide_names: z
+          .array(z.object({ channel: z.string().regex(/^[CG][A-Z0-9]+$/, 'a Slack channel id, like C0123ABC'), call_me: z.string().trim().min(1).max(80).optional() }).strict())
+          .default([]),
         reminders: z
           .array(
             z

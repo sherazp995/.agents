@@ -26,7 +26,7 @@ import {
   waitForMessage,
 } from '../live/control.js'
 import { loadNames } from '../chat/slack/directory-store.js'
-import { nameLegend, type Names } from '../chat/slack/directory-text.js'
+import { hiddenNote, inChannel, nameLegend, type Names } from '../chat/slack/directory-text.js'
 import { queueStampedPost } from '../dispatch/outbound.js'
 import { findActiveSession } from '../sessions/store.js'
 import { MARKDOWN_BLOCK_MAX_CHARS } from '../chat/slack/adapter.js'
@@ -47,9 +47,9 @@ export type LiveClaimParams = {
 }
 
 /** The names behind a message's codes, printed after it; nothing when none are known. */
-function legendLines(body: string, names: Names | undefined): string[] {
-  const legend = nameLegend(body, names)
-  return legend === null ? [] : [legend]
+function legendLines(body: string, names: Names | undefined, channelId: string | undefined): string[] {
+  const legend = nameLegend(body, inChannel(names, channelId))
+  return [legend, hiddenNote(names, channelId)].filter((line) => line !== null)
 }
 
 async function resolveSessionId(params: LiveClaimParams): Promise<string> {
@@ -107,7 +107,7 @@ export async function runLiveWait(params: LiveWaitParams): Promise<string> {
     '=== SLACK MESSAGE ===',
     message.body,
     '=== END ===',
-    ...legendLines(message.body, await loadNames(params.pool, params.workspaceId).catch(() => undefined)),
+    ...legendLines(message.body, await loadNames(params.pool, params.workspaceId).catch(() => undefined), params.channel),
     `reply with: ${buildReplyCommand({ channel: params.channel, thread: params.thread })}`,
     STATUS_HINT,
   ].join('\n')
@@ -222,7 +222,7 @@ export async function runLiveDrain(pool: Pool, workspaceId: string): Promise<str
       '=== SLACK MESSAGE ===',
       message.body,
       '=== END ===',
-      ...legendLines(message.body, names),
+      ...legendLines(message.body, names, ref.channel),
       `reply with: ${buildReplyCommand(ref)}`,
       STATUS_HINT,
     ].join('\n')

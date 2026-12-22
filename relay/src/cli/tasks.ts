@@ -8,6 +8,8 @@ import { readFileSync } from 'node:fs'
 import type { Command } from 'commander'
 import type { Pool } from 'pg'
 import { renderForModel, wrapUntrusted } from '../agent/untrusted.js'
+import type { HiddenChannel } from '../chat/slack/directory-text.js'
+import { hiddenNames } from '../chat/slack/hidden-names.js'
 import { loadRelayConfig } from '../config/load.js'
 import { resolveRelayHome } from '../config/paths.js'
 import { queueStampedPost } from '../dispatch/outbound.js'
@@ -108,6 +110,12 @@ export function groupOf(row: Pick<Row, 'superseded_by' | 'hidden' | 'approval' |
   return 'not_reported'
 }
 
+/** The name to list for a thread whose channel hides names; undefined for every other thread. */
+function hiddenPerson(rule: HiddenChannel | undefined, userId: string | null): string | undefined {
+  if (rule === undefined) return undefined
+  return userId !== null && userId === rule.userId && rule.callThem !== undefined ? rule.callThem : 'teammate'
+}
+
 export async function listTasks(pool: Pool, workspaceId: string, viewer: TaskViewer, options: { days?: number; alive?: (pgid: number) => boolean } = {}): Promise<TaskLine[]> {
   const { rows } = await pool.query<Row>(QUERY, [workspaceId, options.days ?? 7])
   const { rows: viewers } = await pool.query<{ roles: string[] }>(
@@ -115,6 +123,7 @@ export async function listTasks(pool: Pool, workspaceId: string, viewer: TaskVie
     [workspaceId, viewer.userId ?? ''],
   )
   const owner = viewers[0] !== undefined && isOwner(viewers[0].roles)
+  const hidden = hiddenNames()
   return rows.map((row) => {
     const group = groupOf(row, viewer.host, options.alive ?? processGroupAlive)
     return {
@@ -125,7 +134,7 @@ export async function listTasks(pool: Pool, workspaceId: string, viewer: TaskVie
       guest: row.guest_host !== '',
       supersededBy: row.superseded_by,
       channel: row.channel_name ?? row.thread_ref.split(':')[0] ?? '',
-      person: row.person_name ?? row.person_id ?? 'unknown',
+      person: hiddenPerson(hidden.get(row.thread_ref.split(':')[0] ?? ''), row.person_id) ?? row.person_name ?? row.person_id ?? 'unknown',
       mine: viewer.userId === undefined || row.person_id === viewer.userId || (row.approval && owner),
       revision: Number(row.revision ?? 0),
       note: row.approval ? 'An approval is waiting: answer on its Slack card.' : (row.note ?? ''),
@@ -250,7 +259,7 @@ export async function replyToTask(pool: Pool, workspaceId: string, viewer: TaskV
       `INSERT INTO terminal_replies (workspace_id, adapter, thread_ref, sender_user_id, body, revision) VALUES ($1, 'slack', $2, $3, $4, $5)`,
       [workspaceId, task.threadRef, viewer.userId, params.text.trim(), params.revision],
     )
-    await queueStampedPost(client, { workspaceId, adapterName: 'slack', action: { kind: 'post', ref, text: `**${rows[0].name ?? viewer.userId}, from the terminal:** ${params.text.trim()}`, markdown: true }, at: new Date() })
+    await queueStampedPost(client, { workspaceId, adapterName: 'slack', action: { kind: 'post', ref, text: `**${hiddenPerson(hiddenNames().get(ref.channel), viewer.userId ?? null) ?? rows[0].name ?? viewer.userId}, from the terminal:** ${params.text.trim()}`, markdown: true }, at: new Date() })
     await client.query('COMMIT')
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined)

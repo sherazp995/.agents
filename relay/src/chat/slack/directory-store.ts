@@ -6,6 +6,7 @@
 
 import type { Pool, PoolClient } from 'pg'
 import type { Names } from './directory-text.js'
+import { hiddenNames } from './hidden-names.js'
 
 export type ChannelInfo = { readonly id: string; readonly name: string; readonly purpose: string; readonly isPrivate: boolean }
 export type PersonInfo = { readonly id: string; readonly name: string; readonly isBot: boolean; readonly isSelf?: boolean }
@@ -94,7 +95,8 @@ export async function hasChannel(db: Db, workspaceId: string, channelId: string)
 }
 
 /** Everything saved for the workspace: a few channels and their people, so read whole. */
-export async function loadNames(db: Db, workspaceId: string): Promise<Names> {
+export async function loadNames(db: Db, workspaceId: string, hidden = hiddenNames): Promise<Names> {
+  const rules = hidden()
   const [people, channels, members, principals] = await Promise.all([
     db.query<{ user_id: string; name: string; is_bot: boolean; is_self: boolean }>('SELECT user_id, name, is_bot, is_self FROM slack_people WHERE workspace_id = $1', [workspaceId]),
     db.query<{ channel_id: string; name: string; purpose: string; is_private: boolean }>(
@@ -114,5 +116,6 @@ export async function loadNames(db: Db, workspaceId: string): Promise<Names> {
       channels.rows.map((row) => [row.channel_id, { id: row.channel_id, name: row.name, purpose: row.purpose, isPrivate: row.is_private, members: byChannel.get(row.channel_id) ?? [] }]),
     ),
     principals: new Map(principals.rows.map((row) => [row.id, row.platform_user_id])),
+    hidden: rules,
   }
 }

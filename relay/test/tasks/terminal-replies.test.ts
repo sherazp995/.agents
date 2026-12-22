@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { Pool } from 'pg'
 import { listTasks, replyToTask } from '../../src/cli/tasks.js'
@@ -56,6 +59,27 @@ describe('terminal answers', () => {
     expect(await t.answer()).toEqual({ state: 'handed', reason: '' })
     expect(await t.events()).toMatchObject([{ text: 'use main', principalId: t.principalId }])
     expect(t.posts).toEqual([])
+  })
+
+  it('posts and lists no real name in a channel that hides them', async () => {
+    const t = await asked()
+    const home = mkdtempSync(join(tmpdir(), 'relay-hide-'))
+    const before = process.env.RELAY_HOME
+    mkdirSync(join(home, 'config'))
+    writeFileSync(join(home, 'config', 'relay.config.yaml'), readFileSync('config/relay.config.yaml', 'utf8'))
+    writeFileSync(join(home, 'config', 'relay.local.yaml'), `failover:\n  host: test\nlauncher:\n  dm_to: ${t.userId}\nslack:\n  hide_names:\n    - channel: C1\n      call_me: Hassan\n`)
+    process.env.RELAY_HOME = home
+    try {
+      const [listed] = await listTasks(pool, t.workspaceId, t.viewer)
+      expect(listed?.person).toBe('Hassan')
+      await replyToTask(pool, t.workspaceId, t.viewer, t.task, { revision: t.task.revision, text: 'use main' })
+      const outbox = await pool.query(`SELECT action->>'text' AS text FROM outbox WHERE workspace_id = $1`, [t.workspaceId])
+      expect(outbox.rows).toEqual([{ text: '**Hassan, from the terminal:** use main' }])
+    } finally {
+      if (before === undefined) delete process.env.RELAY_HOME
+      else process.env.RELAY_HOME = before
+      rmSync(home, { recursive: true, force: true })
+    }
   })
 
   it('leaves an answer for the laptop that runs the task, and keeps who asked for it', async () => {

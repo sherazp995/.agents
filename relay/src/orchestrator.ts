@@ -27,7 +27,7 @@
 import { readAccountPool, RedisCooldownStore } from './autonomous/accounts.js'
 import { reminderAccess } from './reminders/store.js'
 import { loadNames } from './chat/slack/directory-store.js'
-import { withNameLegend } from './chat/slack/directory-text.js'
+import { hiddenNote, inChannel, withNameLegend } from './chat/slack/directory-text.js'
 import { createSlackDirectory, slackDirectoryClient } from './chat/slack/directory-sync.js'
 import { routeReminder } from './reminder-route.js'
 import { startAutonomousRuntime, type AutonomousRuntime, type AutonomousRuntimeOptions } from './autonomous/runtime.js'
@@ -358,7 +358,9 @@ export async function createProductionSlackAdapter(
 /** A thread message for an open chat, Claude or Codex; names that cannot be read leave it as Slack sent it. */
 async function namedMessage(pool: Pool, event: ChatEvent): Promise<string> {
   const names = await loadNames(pool, event.workspaceId).catch(() => undefined)
-  return withNameLegend(unwrapForAudit(event.text), names, event.principalId ?? undefined)
+  const text = withNameLegend(unwrapForAudit(event.text), inChannel(names, event.ref.channel), event.principalId ?? undefined)
+  const note = hiddenNote(names, event.ref.channel)
+  return note === null ? text : `${text}\n\n${note}`
 }
 
 /** The live Bolt app with the failover router in front of it, reading the same two tokens SlackAdapter.create reads. */

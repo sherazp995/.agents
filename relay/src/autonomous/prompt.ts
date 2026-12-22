@@ -7,7 +7,7 @@
 import { join } from 'node:path'
 import { defaultSessionsRoot } from '../sessions/discovery.js'
 import { renderForModel, wrapUntrusted } from '../agent/untrusted.js'
-import { senderLabel, slackContext, withNames, type Names } from '../chat/slack/directory-text.js'
+import { inChannel, senderLabel, slackContext, withNames, type Names } from '../chat/slack/directory-text.js'
 import { buildReplyCommand } from '../live/control.js'
 import type { AutonomousTask, TaskEvent, TaskFile } from './store.js'
 
@@ -60,8 +60,10 @@ export function buildTurnPrompt(
   notes: readonly string[],
   threadHistory: string | null = null,
   names?: Names,
+  /** The thread's channel, for a turn with no new message (a wake-up, an approval result). */
+  threadChannel?: string,
 ): string {
-  const context = slackContext(names, task.pendingEvents[0]?.ref.channel, task.pendingEvents[0]?.principalId)
+  const context = slackContext(names, task.pendingEvents[0]?.ref.channel ?? threadChannel, task.pendingEvents[0]?.principalId)
   const parts: string[] = context === null ? [...notes] : [context, ...notes]
   // Only a fresh session gets the history; one that cannot resume the taken-over chat reads its transcript instead.
   if (threadHistory !== null && task.chatSessionId !== null && task.chatCwd !== null) {
@@ -88,7 +90,8 @@ export function renderNewMessages(events: readonly TaskEvent[], files: readonly 
   return parts.join('\n\n')
 }
 
-function renderEvent(event: TaskEvent, names: Names | undefined): string {
+function renderEvent(event: TaskEvent, all: Names | undefined): string {
+  const names = inChannel(all, event.ref.channel)
   const from = senderLabel(names, event.principalId)
   // A Slack name is untrusted text too, so a named sender goes inside the block with the message.
   const said = from === event.principalId ? `from ${from} at ${event.receivedAt}: ${renderForModel(wrapUntrusted(withNames(event.text, names)))}` : `at ${event.receivedAt}: ${renderForModel(wrapUntrusted(`from ${from}: ${withNames(event.text, names)}`))}`

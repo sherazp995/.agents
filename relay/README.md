@@ -608,6 +608,22 @@ relay live who                       # the channels Relay is in
 relay live who --channel "#cohabit"  # description, folder and members
 ```
 
+A channel can hide names from its chats. In `config/relay.local.yaml`:
+
+```yaml
+slack:
+  hide_names:
+    - channel: C0123456789
+      call_me: Alex
+```
+
+Chats in that channel see everyone as "teammate". With `call_me` (optional),
+this laptop's user (`launcher.dm_to`) shows as that name instead, and the chat
+is told to write the work under it. Mentions still work. The thread history, `relay live who` and `relay tasks`
+follow it. It does not rewrite names typed inside a message, saved in an
+earlier chat or written in files, and Slack itself still shows real names. The
+setting is per laptop. It is read on each message, so a change needs no restart.
+
 ### A folder per channel
 
 Store it in the database, so both laptops use it:

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { senderLabel, slackContext, withNameLegend, withNames, withoutBroadcasts, withoutBroadcastsDeep, type Names } from '../../../src/chat/slack/directory-text.js'
+import { hiddenNote, inChannel, senderLabel, slackContext, withNameLegend, withNames, withoutBroadcasts, withoutBroadcastsDeep, type Names } from '../../../src/chat/slack/directory-text.js'
 import { buildTurnPrompt, renderNewMessages } from '../../../src/autonomous/prompt.js'
 import { renderThreadHistory } from '../../../src/autonomous/thread-history.js'
 
@@ -55,6 +55,28 @@ describe('Slack names in a chat', () => {
 
   it('names a message sent into a running turn', () => {
     expect(renderNewMessages([event], [], names)).toContain('@Relay (you) <@UBOT> ask @Ali U9 <@U1> in #cohabit <#C1>')
+  })
+
+  it('shows a chat no Slack name in a channel that hides them', () => {
+    const hiding: Names = { ...names, hidden: new Map([['C1', { userId: 'U1', callThem: 'Hassan' }]]) }
+    const prompt = buildTurnPrompt({ pendingEvents: [event], files: [], chatSessionId: null, chatCwd: null }, [], renderThreadHistory([{ ts: '1.0', text: 'hi <@U1|Ali>', bot: false, user: 'U1' }], null, hiding, 'C1'), hiding)
+    expect(prompt).toContain('You work for Hassan (<@U1>)')
+    expect(prompt).toContain('from @Hassan <@U1>')
+    expect(prompt).toContain('- @Hassan <@U1>: hi @Hassan <@U1>')
+    expect(prompt).not.toContain('Ali')
+    // Without a configured user nobody is called by a name.
+    const nobody: Names = { ...names, hidden: new Map([['C1', { callThem: 'Hassan' }]]) }
+    expect(senderLabel(inChannel(nobody, 'C1'), 'prn_1')).toBe('@teammate <@U1>')
+    const bare = buildTurnPrompt({ pendingEvents: [event], files: [], chatSessionId: null, chatCwd: null }, [], null, { ...names, hidden: new Map([['C1', { userId: 'U1' }]]) })
+    expect(bare).toContain('from @teammate <@U1>')
+    expect(bare).not.toContain('Ali')
+    // A wake-up has no new message: the thread's channel still applies.
+    expect(buildTurnPrompt({ pendingEvents: [], files: [], chatSessionId: null, chatCwd: null }, ['check again'], null, hiding, 'C1')).toContain('call that person Hassan')
+    // Open chats get no turn prompt, so the same note goes with their messages.
+    expect(hiddenNote(hiding, 'C1')).toContain('call that person Hassan')
+    expect(hiddenNote(hiding, 'C2')).toBeNull()
+    // Other channels are unchanged.
+    expect(senderLabel(inChannel(hiding, 'C2'), 'prn_1')).toBe('@Ali U9 <@U1>')
   })
 
   it('does not pass another bot off as Relay in thread history', () => {

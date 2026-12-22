@@ -7,10 +7,10 @@ import type { Pool } from 'pg'
 import { renderForModel, wrapUntrusted } from '../agent/untrusted.js'
 import { firstFolderPath } from '../chat/slack/channel-folder.js'
 import { loadNames } from '../chat/slack/directory-store.js'
-import { channelLabel, personLabel, type Channel } from '../chat/slack/directory-text.js'
+import { channelLabel, inChannel, personLabel, type Channel } from '../chat/slack/directory-text.js'
 import { storedChannelFolder } from '../projects/store.js'
 
-export async function runLiveWho(params: { pool: Pool; workspaceId: string; channel?: string }): Promise<string> {
+export async function runLiveWho(params: { pool: Pool; workspaceId: string; channel?: string; from?: string | undefined }): Promise<string> {
   const names = await loadNames(params.pool, params.workspaceId)
   const channels = [...names.channels.values()]
   if (params.channel === undefined) {
@@ -25,11 +25,13 @@ export async function runLiveWho(params: { pool: Pool; workspaceId: string; chan
 
   const project = await storedChannelFolder(params.pool, params.workspaceId, channel.id)
   const folder = project?.folder ?? firstFolderPath(channel.purpose)
+  // Hidden by the channel asked about, or by the channel of the chat that asks.
+  const seen = inChannel(inChannel(names, params.from ?? process.env.RELAY_CHANNEL), channel.id)
   return fromSlack([
     `${channelLabel(names, channel.id)}${channel.isPrivate ? ' (private)' : ''}`,
     `Description: ${channel.purpose === '' ? 'none' : channel.purpose}`,
     `Folder: ${folder ?? 'none'}`,
-    `Members: ${channel.members.map((id) => personLabel(names, id)).join(', ') || 'none saved'}`,
+    `Members: ${channel.members.map((id) => personLabel(seen, id)).join(', ') || 'none saved'}`,
   ])
 }
 
