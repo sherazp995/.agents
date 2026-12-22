@@ -180,6 +180,10 @@ export async function latestProposalStatuses(db: Db, workspaceId: string): Promi
 export type TeamProposer = {
   propose(workspaceId: string, request: StartProposal): Promise<string>
   stop(): Promise<void>
+  /** Refuses new proposals; runs in flight finish. */
+  retire(): void
+  /** True while a proposal run is in flight. */
+  busy(): boolean
 }
 
 export type StartProposal = {

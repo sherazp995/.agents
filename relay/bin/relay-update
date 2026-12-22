@@ -58,6 +58,7 @@ command -v node >/dev/null 2>&1 || fail "node not found"
 # Before the restart, which would otherwise start without the settings that left the shared config.
 (cd "$root" && node scripts/move-local-settings.mjs) >> "$log" 2>&1 || fail "moving this laptop's settings into config/relay.local.yaml failed"
 
+echo "Restarting; a Relay that cannot hand over is restarted once its runs finish."
 if ! restarted=$("$root/bin/relay-restart" 2>> "$log"); then
   # Not fail(): the new build is already in place, only the restart was refused.
   echo "failed $commit: built, but the daemon could not be restarted" > "$status"

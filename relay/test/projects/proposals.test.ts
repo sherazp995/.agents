@@ -84,6 +84,8 @@ describe('the team proposal bridge route', () => {
         return 'p-1'
       },
       async stop() {},
+      busy: () => false,
+      retire: () => undefined,
     }
     return { proposer, calls }
   }

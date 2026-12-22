@@ -28,7 +28,7 @@ describe('memberBrief', () => {
 
 describe('member prompts', () => {
   it('a resumed turn gets only the new answers as data, or Continue', () => {
-    expect(memberPrompt({ pendingNotes: [] })).toBe('Continue.')
+    expect(memberPrompt({ pendingNotes: [] })).toMatch(/^Continue\. If you were cut off, check where you got to/)
     const prompt = memberPrompt({ pendingNotes: ['use the blue one'] })
     expect(prompt).toContain('relay:untrusted-data')
     expect(prompt).toContain('use the blue one')

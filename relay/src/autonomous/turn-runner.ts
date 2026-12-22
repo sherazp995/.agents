@@ -248,6 +248,7 @@ async function invokeOnce(deps: TurnRunnerDeps, context: TurnRequestContext, sub
       ...(plan.input !== undefined ? { input: plan.input } : {}),
       ...(context.inbox ? { inbox: context.inbox } : {}),
       ...(context.onReply ? { onReply: handOutReply(context.onReply) } : {}),
+      ...(context.onSession ? { onSession: (sessionId: string) => context.onSession?.({ sessionId, accountKey: account.key }) } : {}),
       timeoutMs: deps.turnTimeoutMs,
       signal: context.signal,
       recordWorker: context.recordWorker,

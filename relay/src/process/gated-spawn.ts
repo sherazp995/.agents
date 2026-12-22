@@ -87,6 +87,11 @@ process.on('exit', () => {
   for (const pgid of liveGroups) killProcessGroup(pgid)
 })
 
+/** How many spawned process groups this daemon still has. */
+export function liveSpawnCount(): number {
+  return liveGroups.size
+}
+
 export function killProcessGroup(pgid: number): void {
   try {
     process.kill(-pgid, 'SIGKILL')

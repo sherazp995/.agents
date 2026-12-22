@@ -397,6 +397,12 @@ export function createTeamProposer(deps: TeamProposerDeps): TeamProposer {
       return proposalId
     },
 
+    busy: () => inFlight.size > 0,
+
+    retire() {
+      stopping = true
+    },
+
     async stop(): Promise<void> {
       stopping = true
       const runs = [...inFlight.values()]

@@ -1,5 +1,6 @@
 import type { TeamHooks } from '../../src/teams/types.js'
 import { randomUUID } from 'node:crypto'
+import { spawn } from 'node:child_process'
 import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -13,7 +14,7 @@ import { createLogger } from '../../src/obs/logger.js'
 import { processGroupAlive, spawnGated } from '../../src/process/gated-spawn.js'
 import { acquireLease, addNote, intakeMention, loadTask, PAUSED_NOTE, pinReminderTask, renewLease, updateTask, type AutonomousTask } from '../../src/autonomous/store.js'
 import { downloadTaskFiles, type FileFetch } from '../../src/autonomous/files.js'
-import { claimRead, createScheduler, INTERRUPTED_NOTE, pauseAutonomousTask, stopAutonomousTask, type SchedulerDeps, type SchedulerEffects, type TurnRequestContext, type TurnResult } from '../../src/autonomous/scheduler.js'
+import { claimRead, createScheduler, CUT_OFF_NOTE, INTERRUPTED_NOTE, pauseAutonomousTask, stopAutonomousTask, type SchedulerDeps, type SchedulerEffects, type TurnRequestContext, type TurnResult } from '../../src/autonomous/scheduler.js'
 import { missingFolderText, placeTaskTurn, repositoryFallbackText } from '../../src/autonomous/runtime.js'
 import type { FailoverGate } from '../../src/failover/types.js'
 import type { TurnOutcome } from '../../src/autonomous/worker.js'
@@ -124,7 +125,7 @@ describe('autonomous scheduler', () => {
     const record = (name: string) => async () => {
       calls.push(name)
     }
-    return { calls, tick: record('tick'), killAll: record('killAll'), recover: record('recover'), stop: record('stop'), stopTask: async (taskId: string) => void calls.push(`stopTask:${taskId}`) }
+    return { calls, tick: record('tick'), killAll: record('killAll'), recover: record('recover'), stop: record('stop'), stopTask: async (taskId: string) => void calls.push(`stopTask:${taskId}`), setPaused: (paused: boolean) => void calls.push(`paused:${paused}`), busy: () => false }
   }
 
   it('strips the status line before posting and saves it only when no newer message waits', async () => {
@@ -145,6 +146,76 @@ describe('autonomous scheduler', () => {
 
     expect(h.posts).toEqual(['Done.', 'Which branch?'])
     expect(await status()).toEqual({ state: 'needs_you', note: 'Which branch?' })
+  })
+
+  it('saves the chat at its start, and after Relay stops mid-turn tells the same chat to carry on', async () => {
+    const { workspaceId, task } = await newTask()
+    let started: () => void = () => {}
+    const running = new Promise<void>((resolve) => (started = resolve))
+    const h = harness([
+      async (context) => {
+        context.onSession?.({ sessionId: 'sess-early', accountKey: 'claude' })
+        started()
+        await new Promise((resolve) => context.signal.addEventListener('abort', resolve))
+        return outcome({ kind: 'stopped' })
+      },
+      async () => reply('carried on'),
+    ])
+    const s = scheduler(workspaceId, h)
+    void s.tick()
+    await running
+    await s.stop()
+    expect(await loadTask(pool, task.id)).toMatchObject({ engineSessionId: 'sess-early', pendingNotes: [CUT_OFF_NOTE] })
+
+    await scheduler(workspaceId, h).tick()
+    expect(h.turns[1]?.task.engineSessionId).toBe('sess-early')
+    expect(h.turns[1]?.prompt).toContain(CUT_OFF_NOTE)
+    expect(h.posts).toEqual(['carried on'])
+  })
+
+  it('once retired starts nothing new, while the running turn still posts its reply', async () => {
+    const { workspaceId, task } = await newTask()
+    let release: () => void = () => {}
+    let started: () => void = () => {}
+    const running = new Promise<void>((resolve) => (started = resolve))
+    const h = harness([
+      async () => {
+        started()
+        await new Promise<void>((resolve) => (release = resolve))
+        return reply('finished after the handover')
+      },
+    ])
+    const s = scheduler(workspaceId, h)
+    void s.tick()
+    await running
+    await s.retire()
+    expect(s.busy()).toBe(true)
+
+    // Something new for the task: only a scheduler that still starts turns would run it.
+    await pool.query(`UPDATE autonomous_tasks SET pending_notes = '["later"]', next_wakeup_at = now() WHERE id = $1`, [task.id])
+    release()
+    while (s.busy()) await new Promise((resolve) => setTimeout(resolve, 20))
+    await s.tick()
+    expect([h.turns.length, h.posts]).toEqual([1, ['finished after the handover']])
+  })
+
+  it("leaves a run claimed by a live daemon alone at start, and recovers a dead one's", async () => {
+    const { workspaceId, task } = await newTask()
+    const other = spawn('bash', ['-c', 'exec -a relay-orchestrator sleep 30'], { stdio: 'ignore' })
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    await pool.query(`UPDATE autonomous_tasks SET lease_owner = $2, lease_expires_at = now() + interval '1 minute', worker_pid = 999999, worker_pgid = 999999, next_wakeup_at = NULL WHERE id = $1`, [task.id, `relay-${other.pid}`])
+    const startOne = async () => {
+      const s = scheduler(workspaceId, harness([]))
+      await s.start()
+      await s.stop()
+      return loadTask(pool, task.id)
+    }
+    expect(await startOne()).toMatchObject({ pendingNotes: [], leaseOwner: `relay-${other.pid}`, workerPgid: 999999 })
+
+    other.kill('SIGKILL')
+    await new Promise((resolve) => other.once('exit', resolve))
+    await scheduler(workspaceId, harness([])).tick()
+    expect(await loadTask(pool, task.id)).toMatchObject({ pendingNotes: [CUT_OFF_NOTE], workerPgid: null })
   })
 
   it("calls the team's hooks: recover at start, tick each pass, killAll on the kill switch (with Stop's cleanup per task), stop at shutdown", async () => {

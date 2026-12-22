@@ -126,6 +126,10 @@ export type TeamHooks = {
   recover(): Promise<void>
   /** Daemon shutdown: aborts every running member turn and waits for it. */
   stop(): Promise<void>
+  /** Stops (true) or resumes (false) starting member turns; running ones carry on. */
+  setPaused(paused: boolean): void
+  /** True while a member turn runs here. */
+  busy(): boolean
 }
 
 export type TeamSchedulerDeps = {

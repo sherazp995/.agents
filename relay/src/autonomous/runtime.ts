@@ -12,9 +12,9 @@
  * the other laptop migrates.
  */
 
-import { mkdirSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join, sep } from 'node:path'
+import { dirname, join, sep } from 'node:path'
 import type { Pool, PoolClient } from 'pg'
 import type { ResolveApprovalResult } from '../approvals/store.js'
 import type { ChatAction, ChatEvent, ChatRef } from '../chat/contract.js'
@@ -102,6 +102,10 @@ export type AutonomousRuntime = {
   onApprovalResolved(result: ResolveApprovalResult): Promise<void>
   /** Stops (true) or resumes (false) starting tasks and member turns, for the other laptop's migration; running ones carry on. */
   setPaused(paused: boolean): Promise<void>
+  /** Starts nothing from now on; running turns and their approval checks carry on. */
+  retire(): Promise<void>
+  /** True while a task or member turn runs here. */
+  busy(): boolean
   stop(): Promise<void>
 }
 
@@ -154,7 +158,15 @@ export async function startAutonomousRuntime(options: AutonomousRuntimeOptions):
   await bridge.start()
 
   // --- spawning ----------------------------------------------------------------
-  const hookCommand = `'${process.execPath}' '${join(options.distRoot, 'scripts', 'hook-pretooluse.js')}'`
+  // Workers run this daemon's own copy, so a rebuild never changes the approval check under a running one.
+  const builtHook = join(options.distRoot, 'scripts', 'hook-pretooluse.js')
+  const ownHook = join(relayHome, 'run', `hook-${process.pid}.mjs`)
+  const copied = existsSync(builtHook)
+  if (copied) {
+    mkdirSync(dirname(ownHook), { recursive: true })
+    copyFileSync(builtHook, ownHook)
+  }
+  const hookCommand = `'${process.execPath}' '${copied ? ownHook : builtHook}'`
   const botToken = await options.secrets.get(SLACK_BOT_TOKEN_SECRET)
   const extensionTokens = createExtensionTokens({ readPurpose: slackChannelPurpose(botToken), log })
   const repoPaths = (): string[] => loadRepoRegistryIfPresent(options.repoRegistryPath).repos.map((entry) => entry.path)
@@ -328,9 +340,12 @@ export async function startAutonomousRuntime(options: AutonomousRuntimeOptions):
       team.setPaused(paused)
       await scheduler.setPaused(paused)
     },
+    retire: () => scheduler.retire(),
+    busy: () => scheduler.busy(),
     async stop() {
       await scheduler.stop()
       await bridge.stop()
+      rmSync(ownHook, { force: true })
       await closeRedis(options.redis)
     },
   }

@@ -329,6 +329,15 @@ export async function recordAssignmentWorker(pool: Pool, lease: AssignmentLease,
   return rowCount === 1
 }
 
+/** Saves a member's chat session as soon as it starts, so a cut-off assignment resumes it. */
+export async function recordAssignmentSession(pool: Pool, lease: AssignmentLease, sessionId: string, accountKey: string): Promise<void> {
+  await pool.query(
+    `UPDATE team_assignments SET engine_session_id = $4, account_key = $5, updated_at = now()
+     WHERE id = $1 AND lease_owner = $2 AND lease_generation = $3 AND state = 'running'`,
+    [lease.assignmentId, lease.owner, lease.generation, sessionId, accountKey],
+  )
+}
+
 /** Clears the recorded worker once its process group has exited. Not fenced: whoever confirmed the exit may clear it. */
 export async function clearAssignmentWorker(db: Db, assignmentId: string, pgid: number): Promise<void> {
   await db.query('UPDATE team_assignments SET worker_pid = NULL, worker_pgid = NULL, worker_host = NULL, updated_at = now() WHERE id = $1 AND worker_pgid = $2', [assignmentId, pgid])

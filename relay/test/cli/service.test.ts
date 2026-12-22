@@ -274,6 +274,7 @@ describe('installing on Linux as a systemd user unit', () => {
     expect(written.map(([path]) => path)).toEqual(['/home/op/.config/systemd/user/relay.service'])
     const unit = written[0]?.[1] ?? ''
     expect(unit).toContain('Restart=on-failure')
+    expect(unit).toContain('KillMode=process')
     expect(unit).toContain('WorkingDirectory=/r\n')
     expect(unit).toContain('Environment="RELAY_HOME=/home/op/.relay"')
     expect(unit).toContain('Environment="RELAY_CONFIG_PATH=/home/op/.relay/config/relay.config.yaml"')

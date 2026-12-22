@@ -5,6 +5,8 @@
  * to pass through a log line, an error message, or a serialised object.
  */
 export interface SecretProvider {
+  /** The daemon is handing over and may be refused from now on: serve what was already read. */
+  retire?(): void
   get(name: string): Promise<string>
   has(name: string): Promise<boolean>
   readonly kind: 'keychain' | 'libsecret' | 'env'

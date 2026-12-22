@@ -56,6 +56,7 @@ import {
   parkTask,
   recordWorker,
   releaseLease,
+  noteCutOff,
   renewLease,
   requestCancel,
   updateTask,
@@ -67,6 +68,7 @@ import {
   type PauseResult,
   type TaskUpdate,
 } from './store.js'
+import { heldByLiveDaemon, leftByDeadDaemon } from '../daemon/live-claim.js'
 import type { HandedReply, TurnInbox, TurnOutcome } from './worker.js'
 import type { TurnSubject } from './turn-runner.js'
 import type { TeamHooks } from '../teams/types.js'
@@ -82,6 +84,9 @@ const GROUP_EXIT_TIMEOUT_MS = 10_000
 const RETRY_LATER_MS = 30_000
 
 /** The one note a thread gets when the laptop running its turn went quiet mid-turn. */
+/** Relay's note to a chat whose turn was cut off by Relay stopping: its progress is in its own session. */
+export const CUT_OFF_NOTE = 'Relay stopped while you were working. Your progress so far is in this chat: check where you got to and carry on, without redoing finished steps or repeating remote writes.'
+
 export const INTERRUPTED_NOTE = 'The laptop running this went offline mid-turn; mention me to continue.'
 
 export type TurnRequestContext = {
@@ -101,6 +106,8 @@ export type TurnRequestContext = {
   sentSoFar?: () => string
   /** Set by a scheduler that posts each reply as soon as the worker hands it out (worker.ts `onReply`). */
   onReply?: (reply: HandedReply & { accountKey: string }) => void
+  /** The chat's session as soon as it starts, for resuming it after a cut-off. */
+  onSession?: (session: { sessionId: string; accountKey: string }) => void
 }
 
 export type TurnResult =
@@ -162,6 +169,9 @@ export type SchedulerDeps = {
 }
 
 export type Scheduler = {
+  /** Starts nothing from now on; running turns carry on (the daemon is handing over). */
+  retire(): Promise<void>
+  busy(): boolean
   start(): Promise<void>
   /** Runs one pass now (the router calls it through wake()). */
   wake(): void
@@ -271,6 +281,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   let timer: NodeJS.Timeout | undefined
   let stopping = false
   let paused = false
+  let retired = false
   let ticking: Promise<void> | undefined
   const placement = (): Placement => ({ host: gate.host, isDefault: gate.isDefault() })
   const terminalDeps = { pool: deps.pool, workspaceId: deps.workspaceId, post: deps.post, log: deps.log }
@@ -308,20 +319,20 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     }
     await sweepDeadWorkers()
     // Paused for the other laptop's migration: running turns carry on, nothing new starts.
-    if (paused) return
+    if (paused || retired) return
     await markInterrupted()
     await deps.effects.sweep()
     await deliverTerminalReplies(terminalDeps, placement())
     const due = await listDueWakeups(deps.pool, deps.workspaceId, placement())
     for (const task of due) {
-      if (running.has(task.id) || stopping || paused) continue
+      if (running.has(task.id) || stopping || paused || retired) continue
       const controller = new AbortController()
       const done = runStep(task.id, controller).catch((error: unknown) => {
         deps.log.error({ err: error, taskId: task.id }, 'autonomous step failed')
       })
       running.set(task.id, { controller, done: done.finally(() => running.delete(task.id)) })
     }
-    if (!stopping && !paused) await deps.team?.tick()
+    if (!stopping && !paused && !retired) await deps.team?.tick()
   }
 
   /**
@@ -334,7 +345,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   async function sweepDeadWorkers(): Promise<void> {
     for (const task of await listTasksWithWorker(deps.pool, deps.workspaceId)) {
       const pgid = task.workerPgid
-      if (pgid === null || running.has(task.id) || !isOwnWorker(task.workerHost, gate.host) || processGroupAlive(pgid)) continue
+      if (pgid === null || running.has(task.id) || !isOwnWorker(task.workerHost, gate.host) || processGroupAlive(pgid) || heldByLiveDaemon(task, gate.host)) continue
+      // A daemon that was handing over died with this turn unfinished.
+      if (leftByDeadDaemon(task, gate.host)) await noteCutOff(deps.pool, task.id, CUT_OFF_NOTE)
       await clearWorker(deps.pool, task.id, pgid, task.workerHost)
       deps.log.info({ taskId: task.id, pgid }, 'cleared the record of a worker that has exited')
     }
@@ -353,6 +366,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   }
 
   async function runStep(taskId: string, controller: AbortController): Promise<void> {
+    // A daemon that handed over still owns this turn, even where its claim has lapsed.
+    const claimed = await loadTask(deps.pool, taskId)
+    if (claimed && heldByLiveDaemon(claimed, gate.host)) return
     const lease = await acquireLease(deps.pool, taskId, deps.owner, ttlMs, placement())
     if (!lease) return
     let lost = false
@@ -431,6 +447,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     const feeder = feedRunningTurn(task.id, lease, inbox, consumed, sent)
     const replies = postRepliesAsTheyCome(task, lease, { eventIds: consumed, notesRead, dueAt }, sent)
     let result: TurnResult
+    let session: Promise<unknown> = Promise.resolve()
     try {
       const names = await deps.effects.names?.()
       result = await deps.effects.runTurn({
@@ -443,10 +460,14 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         inbox,
         sentSoFar: () => renderNewMessages(sent.events, sent.files, names),
         onReply: replies.add,
+        onSession: ({ sessionId, accountKey }) => {
+          session = updateTask(deps.pool, lease, { engineSessionId: sessionId, accountKey }).catch((error: unknown) => deps.log.warn({ err: error, taskId: task.id }, 'could not save the chat\'s session; a cut-off turn would start a new chat'))
+        },
       })
     } finally {
       await feeder.stop()
       await replies.settled()
+      await session
     }
     if (isLost()) return
     // The worker finished, maybe while the network was down: its writes wait for the database rather than lose the reply.
@@ -494,6 +515,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       case 'stopped':
         // A reply the chat wrote before it was stopped, whose post failed, still reaches the thread, with the messages it answered.
         await durably(() => replies.flushUnposted())
+        // Stopped by Relay going down, not by anyone: the same chat carries on at the next start.
+        if (stopping) await durably(() => noteCutOff(deps.pool, task.id, CUT_OFF_NOTE))
         return
       case 'failed':
         // The turn's own messages are dropped with the failure, so the next message starts clean instead of looping.
@@ -654,7 +677,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     async start() {
       // Startup recovery: none of this laptop's recorded workers survives a restart unkilled; another laptop's are never signalled.
       for (const task of await listTasksWithWorker(deps.pool, deps.workspaceId)) {
+        if (heldByLiveDaemon(task, gate.host)) continue
+        // A claim never released means the last daemon died in the middle of this turn.
+        const cutOff = task.leaseOwner !== null && isOwnWorker(task.workerHost, gate.host)
         if (!(await takeOverWorker(deps.pool, task, gate.host))) deps.log.error({ taskId: task.id }, 'a recorded worker did not exit at startup')
+        else if (cutOff) await noteCutOff(deps.pool, task.id, CUT_OFF_NOTE)
       }
       // Taking over: turns the other laptop left mid-way when it went quiet.
       await markInterrupted()
@@ -664,7 +691,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       this.wake()
     },
     wake() {
-      if (ticking || stopping) return
+      if (ticking || stopping || retired) return
       ticking = tick()
         .catch((error: unknown) => deps.log.error({ err: error }, 'autonomous tick failed'))
         .finally(() => {
@@ -675,6 +702,13 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       paused = value
       await ticking
     },
+    async retire() {
+      retired = true
+      if (timer) clearInterval(timer)
+      deps.team?.setPaused(true)
+      await ticking
+    },
+    busy: () => ticking !== undefined || running.size > 0 || (deps.team?.busy() ?? false),
     async stop() {
       stopping = true
       if (timer) clearInterval(timer)

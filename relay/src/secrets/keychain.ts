@@ -77,6 +77,10 @@ export class KeychainSecretProvider implements SecretProvider {
   readonly #execFile: ExecFileFn
   readonly #reader: KeychainReader
 
+  /** Values already read, served only after `retire`: the helper answers the newest daemon alone. */
+  readonly #lastRead = new Map<string, string>()
+  #retired = false
+
   constructor(execFileFn: ExecFileFn = defaultExecFile, options: { readonly reader?: KeychainReader } = {}) {
     this.#execFile = execFileFn
     this.#reader = options.reader ?? SECURITY_READER
@@ -95,14 +99,21 @@ export class KeychainSecretProvider implements SecretProvider {
       // secret passes through, so registering here is what makes that
       // protection the default rather than something each caller opts into.
       registerSecretValue(value)
+      this.#lastRead.set(name, value)
       return value
     } catch {
+      const last = this.#retired ? this.#lastRead.get(name) : undefined
+      if (last !== undefined) return last
       // A non-zero exit, or the binary being unreachable at all, both mean
       // the caller cannot get the secret. Never fold stdout or stderr into
       // the error: either could echo Keychain prompt or item text we do
       // not want repeated in a log or an error message.
       throw new SecretNotFoundError(name)
     }
+  }
+
+  retire(): void {
+    this.#retired = true
   }
 
   async has(name: string): Promise<boolean> {

@@ -23,6 +23,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, v
 import type { Pool, PoolClient } from 'pg'
 import { closePool, createPool } from '../src/db/pool.js'
 import { applyMigrations } from '../src/db/migrate.js'
+import { spawnGated } from '../src/process/gated-spawn.js'
 import { createLogger } from '../src/obs/logger.js'
 import { resolveWorkspaceId } from '../src/tenancy/workspaces.js'
 import { provisionPrincipal } from '../src/tenancy/principals.js'
@@ -62,7 +63,7 @@ import type {
   SlackUpdateMessageArgs,
   SlackUploadFileArgs,
 } from '../src/chat/slack/types.js'
-import {
+import { startOrchestrator,
   buildFinalReport,
   createProductionSlackAdapter,
   ENDED_TEXT,
@@ -536,6 +537,22 @@ describeDb('orchestrator', () => {
       expect(adapter.performed).toEqual([])
       const { rows } = await pool.query('SELECT 1 FROM live_control_messages WHERE session_id = $1', [session.id])
       expect(rows).toHaveLength(1)
+    })
+
+    it('hands the caller the delivery that outlives the handler, so a daemon handing over can wait for it', async () => {
+      const { workspaceId, principalId } = await createFixtures()
+      const auto = fakeAutonomous('handled')
+      const event = buildEvent({ workspaceId, principalId })
+      const session = await findOrCreateSession(pool, { workspaceId, principalId, adapter: 'test', threadRef: composeThreadRef(event.ref.channel, event.ref.message ?? '') })
+      await claimLiveControl(pool, workspaceId, session.id)
+      const owed: Promise<void>[] = []
+
+      await handleChatEvent({ pool, dispatcher: new MockAdapter(), log: silentLogger(), capabilities: { echo }, policy: PERMISSIVE_POLICY, autonomous: auto.routing, liveControlGraceMs: 200, track: (work) => owed.push(work) }, event)
+
+      // Nobody has collected the message yet: the handler is done, the delivery is not.
+      expect([owed.length, auto.adopted]).toEqual([1, []])
+      await Promise.all(owed)
+      expect(auto.adopted).toEqual([true])
     })
 
     it('adopts an attached thread whose chat is closed as its autonomous task', async () => {
@@ -1894,6 +1911,22 @@ describeDb('orchestrator', () => {
         },
       }
     }
+
+    it('retiring leaves Slack at once and finishes only once the run it started has ended', async () => {
+      const boltApp = new StubBoltApp()
+      const stopped = vi.spyOn(boltApp, 'stop')
+      const apiClient = new StubApiClient({ botUserId: 'UBOTFAKE', platformTeamId: `T_${randomUUID()}` })
+      const handle = await startOrchestrator(pool, fakeSecrets(), silentLogger(), { policy: PERMISSIVE_POLICY, slackAdapterOptions: { boltApp, apiClient } })
+      const run = spawnGated({ bin: 'sleep', args: ['6'], cwd: tmpdir(), env: process.env, timeoutMs: 60_000, beforeStart: async () => true })
+      let ended = false
+      void run.done.then(() => (ended = true))
+
+      const { finished } = await handle.retire()
+      expect([stopped.mock.calls.length, ended]).toEqual([1, false])
+      await finished
+      expect(ended).toBe(true)
+      await handle.stop()
+    }, 60_000)
 
     /**
      * FR-ATT-5: the picker's two real implementations must be wired HERE,

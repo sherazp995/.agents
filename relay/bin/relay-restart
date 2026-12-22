@@ -1,14 +1,73 @@
 #!/usr/bin/env bash
-# Restarts the Relay daemon without rebuilding: `relay restart` runs it, and
-# relay-update runs it after a passing build. Prints one line saying what it
-# did; exits 1 when the service manager refused the restart. A restart drops
-# replies the daemon holds in memory, so pick a quiet moment.
+# Restarts the Relay daemon without stopping a running agent: `relay restart`
+# runs it, and relay-update runs it after a passing build. The daemon's parent
+# (src/daemon/supervisor.ts) starts a new daemon while the old one finishes
+# its runs. A daemon from before that is restarted only once it has no run.
+# Prints one line saying what it did; exits 1 when it could not.
 set -uo pipefail
 
+home="${RELAY_HOME:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+state="$home/run/relay-supervisor.pid"
+
+# True when pid $1 is Relay's parent: a stale file must never get another process signalled.
+is_relay() {
+  [[ "$(ps -o command= -p "$1" 2>/dev/null)" == *relay-orchestrator* ]]
+}
+
+# True while pid $1 has a child. Not pgrep: macOS hides the caller's own ancestors, so an agent asking for the restart would not count.
+has_child() {
+  ps -axo ppid= | awk -v parent="$1" '$1 == parent { found = 1 } END { exit !found }'
+}
+
+# Waits, with no time limit, until daemon $1 has nothing running under it.
+wait_until_idle() {
+  local said=""
+  [ -n "$1" ] || return 0
+  while has_child "$1"; do
+    [ -n "$said" ] || echo "waiting: the running Relay cannot hand over its agents yet, so it restarts once they finish" >&2
+    said=1
+    sleep 5
+  done
+}
+
+if [ -f "$state" ] && read -r parent child _ < "$state" && is_relay "$parent"; then
+  kill -HUP "$parent" || { echo "could not signal Relay ($parent)" >&2; exit 1; }
+  for _ in $(seq 1 180); do
+    read -r _ now _ < "$state" 2>/dev/null
+    if [ -n "${now:-}" ] && [ "$now" != "$child" ] && [ "$now" != 0 ]; then
+      echo "handed over to a new daemon; runs in progress carry on"
+      exit 0
+    fi
+    sleep 1
+  done
+  echo "the new daemon has not started yet; the old one keeps its runs, check the Relay log" >&2
+  exit 1
+fi
+
+systemd_pid() {
+  systemctl --user show -p MainPID --value relay.service 2>/dev/null
+}
+
+launchd_pid() {
+  launchctl print "gui/$(id -u)/com.relay.orchestrator" 2>/dev/null | sed -n 's/^[[:space:]]*pid = \([0-9][0-9]*\)$/\1/p' | head -n 1
+}
+
+# Waits for the daemon $1 reports; stops here when someone else restarted it meanwhile, or their new daemon's runs would be cut.
+wait_for_old() {
+  local before
+  before="$("$1")"
+  wait_until_idle "$before"
+  [ "$("$1")" = "$before" ] && return 0
+  echo "restarted by someone else meanwhile, so it was left alone"
+  exit 0
+}
+
 if command -v systemctl >/dev/null 2>&1 && systemctl --user is-active --quiet relay.service 2>/dev/null; then
+  wait_for_old systemd_pid
   systemctl --user restart relay.service >&2 || { echo "systemctl could not restart relay.service" >&2; exit 1; }
   echo "restarted relay.service"
 elif command -v launchctl >/dev/null 2>&1 && launchctl print "gui/$(id -u)/com.relay.orchestrator" >/dev/null 2>&1; then
+  wait_for_old launchd_pid
   launchctl kickstart -k "gui/$(id -u)/com.relay.orchestrator" >&2 || { echo "launchctl could not restart com.relay.orchestrator" >&2; exit 1; }
   echo "restarted com.relay.orchestrator"
 else

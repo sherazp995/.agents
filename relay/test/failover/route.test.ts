@@ -87,6 +87,29 @@ describe('failover routing', () => {
 
   const eventText = (body: Record<string, unknown> | undefined): unknown => (body?.event as { text?: string } | undefined)?.text
 
+  it('leaves a message still queued on a retiring daemon unhandled, for the next one', async () => {
+    const old = laptop(hassan)
+    const body = mention(`<@${BOT}> still queued`)
+    let release: (() => void) | undefined
+    old.router.useProcessor(async (event) => {
+      await new Promise<void>((resolve) => (release = resolve))
+      const key = messageKey(event.body)
+      if (key !== undefined && (await old.router.claimMessage(event.body, key))) old.handled.push(event.body)
+    })
+    const handled = receive(old, body)
+    // Held in the queue: the row is saved and its handling has started, but not claimed.
+    await vi.waitFor(() => expect(release).toBeDefined())
+    old.router.retire()
+    release?.()
+    await handled
+    const state = async () => (await pool.query<{ state: string }>('SELECT state FROM inbound_events WHERE workspace_id = $1', [workspaceId])).rows[0]?.state
+    expect([old.handled.length, await state()]).toEqual([0, 'received'])
+
+    const next = laptop(hassan)
+    await next.router.drain()
+    expect([next.handled.length, await state()]).toEqual([1, 'done'])
+  })
+
   describe('the receiver', () => {
     async function deliver(router: InboundRouter, body: Record<string, unknown>): Promise<{ ack: ReturnType<typeof vi.fn>; heard: string[]; savedAtAck: boolean[] }> {
       const receiver = createGatedSocketModeReceiver('xapp-test', router)

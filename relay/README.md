@@ -91,13 +91,37 @@ build it. After that, when agents-sync pulls commits that touch `relay/`,
 Relay rebuilds itself in the background and restarts a running daemon only
 if the build passed. A failed build keeps the old one and every session
 start says so until `relay update` passes. Its log is `relay/tmp/update.log`.
-`relay restart` restarts the daemon without rebuilding; a restart drops
-replies the daemon holds in memory, so pick a quiet moment.
+`relay restart` restarts the daemon without rebuilding.
+
+**A restart or an update stops no running agent.** The process launchd or
+systemd runs is a small parent; on restart it tells the daemon to retire and
+starts a new one. The retiring daemon leaves Slack, starts nothing new,
+keeps answering approval checks for its runs, and exits once they have
+replied. What it cannot keep:
+
+- `stop` in a thread does not reach a `direct` or governed run, or a shell
+  line, that a retiring daemon holds; those end on their own, and
+  `relay stop` still ends them.
+- A shell password popup opened before the restart cannot be answered after.
+- A new message in a `direct` thread while the retiring daemon is still
+  running that thread starts a second run of the same chat.
+- `relay install-service --replace` reinstalls the service and does stop
+  runs; use it when nothing is running.
+- Migrations only add (a test checks it), since the retiring daemon still
+  runs against the new schema.
+- A change to the parent itself takes effect at the next `relay stop` and
+  `relay start`.
+
+A daemon from before this cannot retire: `relay restart` waits until it has
+no run, then restarts it. A thread's autonomous run or a team member that is
+cut off anyway (`relay stop`, a crash) resumes its chat and is told to carry
+on from where it got to; `direct` and governed runs, shell lines and team
+proposals are not resumed.
 `relay stop` stops the daemon and waits until it has exited, and `relay start`
 starts it again (it never restarts a running one). Both work on macOS
 (launchd) and Linux (systemd), even without a build. A stopped daemon starts
 again at the next login, because it stays installed; `relay uninstall-service`
-removes it. A stop drops held replies like a restart does, and on the laptop
+removes it. A stop drops held replies, and on the laptop
 that is the default it hands that role to the other laptop at once.
 `relay status` says whether the daemon is running and how often launchd or
 systemd has started it (so a crash loop shows), whether it answers Slack,
@@ -183,7 +207,8 @@ relay install-service --start # writes ~/.config/systemd/user/relay.service, ena
 systemctl --user restart relay   # after a config or token change
 ```
 
-The unit restarts Relay when it fails and starts it at login. For it to
+The unit restarts Relay when it fails and starts it at login (install it
+again after updating from a build without `KillMode=process`). For it to
 start at boot before you log in, run `loginctl enable-linger "$USER"` once.
 
 On macOS:

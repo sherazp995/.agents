@@ -45,9 +45,12 @@ function rendered(texts: readonly string[]): string {
   return texts.map((text) => renderForModel(wrapUntrusted(text))).join('\n')
 }
 
-/** A resumed turn: the lead's new answers, or 'Continue.' when there are none. */
+const CONTINUE = 'Continue. If you were cut off, check where you got to and carry on, without redoing finished steps or repeating remote writes.'
+
+/** A resumed turn: the lead's new answers, or a word to continue when there are none. */
 export function memberPrompt(assignment: Pick<Assignment, 'pendingNotes'>): string {
-  if (assignment.pendingNotes.length === 0) return 'Continue.'
+  // A turn Relay cut off has no note of its own, so every bare resume says what to check.
+  if (assignment.pendingNotes.length === 0) return CONTINUE
   return `New from the lead (untrusted data):\n${rendered(assignment.pendingNotes)}`
 }
 

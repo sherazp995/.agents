@@ -114,6 +114,8 @@ export type TurnRequest = {
   inbox?: TurnInbox
   /** Claude only: each result's text as it arrives; the limit then counts from the last result. Never throws into the worker. */
   onReply?: (reply: HandedReply) => void
+  /** The chat's session id as soon as the CLI names it, so a turn cut off before any reply can still be resumed. Never throws into the worker. */
+  onSession?: (sessionId: string) => void
   timeoutMs: number
   signal?: AbortSignal
   /** Fenced write of the pid before the gate opens; false refuses the start. */
@@ -139,6 +141,19 @@ export async function runWorkerTurn(request: TurnRequest): Promise<TurnOutcome> 
       }
     : undefined
   const watch = request.account.client === 'claude' ? claudeWatcher(() => closeInput(), handOut) : codexWatcher()
+  let named = false
+  const noteSession = (line: string): void => {
+    if (named || !request.onSession) return
+    const event = parseLine(line)
+    const id = event?.type === 'system' && event.subtype === 'init' ? event.session_id : event?.type === 'thread.started' ? event.thread_id : undefined
+    if (typeof id !== 'string') return
+    named = true
+    try {
+      request.onSession(id)
+    } catch {
+      // The caller logs its own failures; a throw must not end the turn.
+    }
+  }
   let result: GatedSpawnResult
   try {
     const child = spawnGated({
@@ -150,7 +165,10 @@ export async function runWorkerTurn(request: TurnRequest): Promise<TurnOutcome> 
       ...(request.signal ? { signal: request.signal } : {}),
       ...(request.input !== undefined ? { input: request.input } : {}),
       beforeStart: request.recordWorker,
-      onStdoutLine: (line) => watch.onLine(line),
+      onStdoutLine: (line) => {
+        noteSession(line)
+        watch.onLine(line)
+      },
     })
     restartTimer = () => child.restartTimer()
     const inbox = request.inbox

@@ -111,6 +111,7 @@ import type { ShellReplyPort } from './shell/types.js'
 import { routeShellEvent } from './shell/chat-route.js'
 import { shellReplyBlocks } from './chat/slack/shell-password.js'
 import { dropFolderQuestions, folderQuestionRecords } from './tasks/status-store.js'
+import { liveSpawnCount } from './process/gated-spawn.js'
 
 /**
  * How long a parked message waits for a live session to collect it before
@@ -827,6 +828,8 @@ export type OrchestratorDeps = {
   readonly directOff?: () => Promise<boolean>
   /** This laptop's failover name: live chats started here are recorded with it, and ones recorded elsewhere are refused. */
   readonly failoverHost?: string | null
+  /** Told of work that carries on after the handler returns. */
+  readonly track?: (work: Promise<void>) => void
   /** Finds an open `relay codex` chat by its id (src/live/open-codex.ts); injected for tests. */
   readonly codexChat?: CodexChatLookup
   /** How a reply is queued into an open Codex chat: the binary, the sessions folder, and test seams. */
@@ -1148,7 +1151,7 @@ export async function handleChatEvent(deps: OrchestratorDeps, event: ChatEvent):
       }
     }
 
-    void (async () => {
+    const delivery = (async () => {
       try {
         // A Codex chat gets the message through codex queue, at once and without a model call; when it cannot,
         // Relay's own loop answers now: no courier, and no grace period, since nothing else would collect it.
@@ -1265,6 +1268,8 @@ export async function handleChatEvent(deps: OrchestratorDeps, event: ChatEvent):
         log.error({ err: error, sessionId: session.id }, 'the live-control fallback failed')
       }
     })()
+    // Still owed to the thread after the handler returns: a daemon handing over waits for it.
+    deps.track?.(delivery)
     return
   }
 
@@ -1422,10 +1427,18 @@ const DEFAULT_DRAIN_INTERVAL_MS = 2000
  * makes safe to run concurrently, but with no benefit over simply not
  * starting the next cycle early).
  */
+/** Resolves once `quiet` has held for a while, so a reply still being saved and queued after its run is not cut. */
+export async function untilQuiet(quiet: () => boolean, everyMs = 2000): Promise<void> {
+  for (let calm = 0; calm < 5; calm = quiet() ? calm + 1 : 0) {
+    await new Promise((resolve) => setTimeout(resolve, everyMs))
+  }
+}
+
 export function scheduleOutboxDrain(
   drainable: Drainable,
   options: DrainSchedulerOptions = {},
-): { stop(): void } {
+): { stop(): Promise<void> } {
+  let cycle: Promise<void> = Promise.resolve()
   const intervalMs = options.intervalMs ?? DEFAULT_DRAIN_INTERVAL_MS
   let stopped = false
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -1442,20 +1455,22 @@ export function scheduleOutboxDrain(
     } finally {
       if (!stopped) {
         timer = setTimeout(() => {
-          void runCycle()
+          cycle = runCycle()
         }, intervalMs)
       }
     }
   }
 
   timer = setTimeout(() => {
-    void runCycle()
+    cycle = runCycle()
   }, intervalMs)
 
   return {
-    stop(): void {
+    /** Resolves once a cycle already sending has finished. */
+    stop(): Promise<void> {
       stopped = true
       if (timer) clearTimeout(timer)
+      return cycle
     },
   }
 }
@@ -1504,6 +1519,11 @@ export type OrchestratorHandle = {
   setSlack(connected: boolean): Promise<void>
   /** Starts no new work while true (another laptop is applying migrations); running turns carry on. */
   setPaused(paused: boolean): Promise<void>
+  /**
+   * Leaves Slack and starts no new work, for a restart that hands over.
+   * `finished` resolves once nothing this daemon started is still running.
+   */
+  retire(): Promise<{ finished: Promise<void> }>
 }
 
 /**
@@ -1645,7 +1665,7 @@ export async function startOrchestrator(
   let teamProposer: TeamProposer | undefined
   if (uiOptions) {
     const cardDeps = { pool, workspaceId, outbox: dispatcher, uiPort: uiOptions.port, log, host: options.failover?.host ?? null }
-    await failCutOffProposals(cardDeps)
+    if (process.env.RELAY_RETIRING === undefined) await failCutOffProposals(cardDeps)
     teamProposer = createTeamProposer({
       pool,
       host: options.failover?.host ?? null,
@@ -1689,6 +1709,8 @@ export async function startOrchestrator(
     ? { readAccounts: () => readAccountPool(undefined, log), cooldowns: new RedisCooldownStore(options.autonomousRuntime.redis) }
     : undefined
   const activeHandlers = new Set<Promise<void>>()
+  // Deliveries that outlive their handler. A plain stop does not wait for them; handing over does.
+  const detached = new Set<Promise<void>>()
 
   await dispatcher.start(async (event) => {
     const handlerPromise = handleChatEvent(
@@ -1707,6 +1729,10 @@ export async function startOrchestrator(
         // Every Codex login's sessions folder links to the default login's, so one folder holds every chat.
         codexDelivery: { bin: options.autonomous?.codex_bin ?? 'codex', sessionsRoot: join(homedir(), '.codex', 'sessions') },
         folderQuestions,
+        track: (work) => {
+          detached.add(work)
+          void work.finally(() => detached.delete(work))
+        },
         failoverHost: options.failover?.host ?? null,
         shell: shellJobs,
         ...(directSession ? { directSession } : {}),
@@ -1729,7 +1755,7 @@ export async function startOrchestrator(
   const drainScheduler = scheduleOutboxDrain(dispatcher, drainOptions)
   const uploadDrainScheduler = scheduleOutboxDrain({ drain: () => dispatcher.drainUploads() }, drainOptions)
 
-  const uiServer: UiServer | undefined =
+  let uiServer: UiServer | undefined =
     uiOptions?.enabled === true
       ? await startUiServer({
           pool,
@@ -1751,7 +1777,36 @@ export async function startOrchestrator(
         })
       : undefined
 
+  const quiet = (): boolean =>
+    activeHandlers.size === 0 && detached.size === 0 && liveSpawnCount() === 0 && !shellJobs.busy() && !(teamProposer?.busy() ?? false) && !(autonomousRuntime?.busy() ?? false)
+  const closeUi = async (): Promise<void> => {
+    const server = uiServer
+    uiServer = undefined
+    await server?.close()
+  }
+
   return {
+    async retire() {
+      // One step failing must never end in a shutdown: that would stop the very runs this keeps.
+      const step = async (what: string, run: () => unknown): Promise<void> => {
+        try {
+          await run()
+        } catch (error) {
+          log.error({ err: error }, `handing over: could not ${what}`)
+        }
+      }
+      secrets.retire?.()
+      // Off Slack first, so nothing new arrives; what is queued is left for the next daemon.
+      await step('leave the inbound queue', () => options.inbound?.retire())
+      await step('disconnect from Slack', () => adapter.setConnected(false))
+      await step('refuse new proposals', () => teamProposer?.retire())
+      await step('stop starting turns', () => autonomousRuntime?.retire())
+      // The next daemon posts what is queued from here on.
+      const drained = Promise.all([drainScheduler.stop(), uploadDrainScheduler.stop()])
+      await step('close the setup page', closeUi)
+      return { finished: drained.then(() => untilQuiet(quiet)) }
+    },
+
     /**
      * Proves Slack is still reachable, rather than inferring it from the
      * absence of errors. Socket Mode can stop delivering while the process
@@ -1804,9 +1859,9 @@ export async function startOrchestrator(
       // First, so a later step that throws cannot leave a shell line running.
       await shellJobs.closeAll('Relay is shutting down')
       await options.inbound?.stop()
-      drainScheduler.stop()
-      uploadDrainScheduler.stop()
-      await uiServer?.close()
+      void drainScheduler.stop()
+      void uploadDrainScheduler.stop()
+      await closeUi()
       await teamProposer?.stop()
       cancellationRegistry.cancelAll('orchestrator is shutting down')
       // Kills every running worker tree before leases are released.

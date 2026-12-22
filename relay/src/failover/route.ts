@@ -219,6 +219,9 @@ export class InboundRouter {
   #timer: NodeJS.Timeout | undefined
   #listener: ListenConnection | undefined
   #stopped = false
+  #retired = false
+  /** Rows refused while handing over: left unfinished for the next daemon. */
+  readonly #leftForNext = new Set<string>()
   #draining: Promise<void> | undefined
   #lastPrune = 0
 
@@ -352,6 +355,20 @@ export class InboundRouter {
     await this.#draining
   }
 
+  /**
+   * The daemon is handing over: it takes no more rows, and a message still
+   * queued here is left for the next daemon. Does not wait for the rows
+   * being handled; `stop` does.
+   */
+  retire(): void {
+    this.#retired = true
+    this.#stopped = true
+    clearTimeout(this.#timer)
+    const listener = this.#listener
+    this.#listener = undefined
+    void listener?.end().catch(() => undefined)
+  }
+
   /** Handles every row this laptop should handle now; one pass at a time. */
   async drain(): Promise<void> {
     if (this.#draining) return this.#draining
@@ -380,7 +397,11 @@ export class InboundRouter {
       for (;;) {
         const rows = await claimInbound(this.#deps.pool, binding.workspaceId, this.#deps.host, this.#heldBefore)
         if (rows.length === 0) return
-        for (const row of rows) await this.#pickUp(row, binding, process)
+        for (const row of rows) {
+          // The next daemon claims the rest.
+          if (this.#retired) return
+          await this.#pickUp(row, binding, process)
+        }
       }
     } catch (error) {
       this.#deps.log.warn({ err: error }, 'could not pick up envelopes passed to this laptop; trying again shortly')
@@ -461,7 +482,7 @@ export class InboundRouter {
     try {
       await (this.#process ?? (async () => undefined))({ ...event, body })
     } finally {
-      await finishInbound(pool, row.id).catch((error: unknown) => this.#deps.log.warn({ err: error, inboundId: row.id }, 'could not mark an envelope handled'))
+      if (!this.#leftForNext.has(row.id)) await finishInbound(pool, row.id).catch((error: unknown) => this.#deps.log.warn({ err: error, inboundId: row.id }, 'could not mark an envelope handled'))
     }
   }
 
@@ -473,6 +494,10 @@ export class InboundRouter {
   async claimMessage(body: Record<string, unknown>, messageKey: string): Promise<boolean> {
     const note = routeNoteOf(body)
     if (note === undefined) return true
+    if (this.#retired) {
+      this.#leftForNext.add(note.inboundId)
+      return false
+    }
     const { rows } = await this.#deps.pool.query<{ claim_generation: string; workspace_id: string }>(
       `SELECT claim_generation, workspace_id FROM inbound_events WHERE id = $1 AND claimed_by = $2`,
       [note.inboundId, this.#deps.host],

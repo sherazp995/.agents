@@ -115,6 +115,20 @@ describe('team scheduler', () => {
     await team.stop()
   })
 
+  it('runs a member again when the daemon that was handing over its turn has died', async () => {
+    const fixture = await teamFixture(pool)
+    const run = await openRun(pool, fixture)
+    const assignment = await assign(fixture, run, { id: 'm0', name: 'M0' }, 'a')
+    // No such process: the pid is past what the system hands out.
+    await pool.query(`UPDATE team_assignments SET state = 'running', lease_owner = 'relay-9999999', lease_expires_at = now() + interval '1 minute' WHERE id = $1`, [assignment.id])
+    const { calls, runTurn } = gatedTurns()
+    const team = scheduler(fixture, runTurn)
+    await team.tick()
+    await waitFor(() => calls.length === 1, 'the member to run again')
+    expect(calls[0]?.context.subject?.assignment?.id).toBe(assignment.id)
+    await team.stop()
+  })
+
   it('holds the machine limit across two teams', async () => {
     const first = await teamFixture(pool)
     const second = await teamFixture(pool, { workspaceId: first.workspaceId })

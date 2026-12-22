@@ -26,12 +26,16 @@
  * watch for. This file only has to run correctly when asked; it does not
  * run itself as part of `pnpm test`.
  */
+import { fork } from 'node:child_process'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { allReminderChannels } from '../src/reminders/store.js'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadPolicy, loadRelayConfig } from '../src/config/load.js'
 import type { RelayConfig } from '../src/config/schema.js'
+import { isRelayDaemon } from '../src/daemon/live-claim.js'
+import { DAEMON_ROLE_ENV, type DaemonMessage, superviseDaemon } from '../src/daemon/supervisor.js'
 import { createDaemonSecretProvider } from '../src/secrets/daemon.js'
 import { resolveDatabaseUrl } from '../src/config/database-url.js'
 import { defaultReposPath, resolveRelayHome } from '../src/config/paths.js'
@@ -244,6 +248,25 @@ async function autonomousRuntimeOptions(config: RelayConfig, secrets: SecretProv
   }
 }
 
+/** The daemons the last parent's record names that still run: they are retiring, and this parent stops them too. */
+function retiringFrom(path: string): number[] {
+  try {
+    return readFileSync(path, 'utf8').trim().split(' ').slice(1).map(Number).filter((pid) => pid > 0 && isRelayDaemon(pid))
+  } catch {
+    return []
+  }
+}
+
+function writeStateFile(path: string, line: string): void {
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, line, { mode: 0o600 })
+}
+
+function tellParent(message: DaemonMessage): void {
+  // No parent when run by hand, or gone.
+  if (process.connected) process.send?.(message)
+}
+
 /** The first migration whose pause request an older laptop understands (README, "Failover"). */
 export const PAUSE_MIGRATION = '0034'
 /** How often a laptop with migrations to apply rechecks the other laptop. */
@@ -327,6 +350,18 @@ async function main(): Promise<void> {
   // pool is opened, a migration is applied, or the orchestrator starts:
   // this is what makes "an invalid policy prevents startup" true of the
   // real binary, not only of a unit test.
+  // The parent asks this daemon to retire (src/daemon/supervisor.ts). Until the start begins nothing runs here, so it just goes.
+  let onRetire = (): void => {
+    tellParent({ type: 'left' })
+    process.exit(0)
+  }
+  let retireRequested = false
+  process.on('message', (message: DaemonMessage) => {
+    if (message.type === 'retire') onRetire()
+  })
+  // A daemon whose parent is gone would answer Slack beside the next one; a retiring one finishes first.
+  let onOrphaned = (): void => process.exit(1)
+  process.on('disconnect', () => onOrphaned())
   const policy = loadPolicy(POLICY_PATH)
   const log = await createDaemonLogger(config)
   const secrets = createDaemonSecretProvider(config, resolveRelayHome().path)
@@ -388,6 +423,10 @@ async function main(): Promise<void> {
     // which is the same posture as the health check itself, and a loud exit
     // beats an alive process that will never answer a message.
     const start = async (): Promise<OrchestratorHandle> => {
+      // Turns can start before this returns, so a retire from here on waits for the handle.
+      onRetire = () => {
+        retireRequested = true
+      }
       // After migrations: the env tables exist, and this laptop's key and copies are in place before the first session.
       await keySync?.sync()
       const autonomousRuntime = await autonomousRuntimeOptions(config, secrets, workerEnvKey)
@@ -428,7 +467,10 @@ async function main(): Promise<void> {
         apply: () => applyMigrations(pool, MIGRATIONS_DIR, { log }),
         log,
       })
-      if (await idleIfBehind(pool, newestMigrationName(MIGRATIONS_DIR), failover, log)) return
+      if (await idleIfBehind(pool, newestMigrationName(MIGRATIONS_DIR), failover, log)) {
+        tellParent({ type: 'ready' })
+        return
+      }
       log.info({ host: failover.host }, 'failover is on: connecting to Slack; both laptops answer, and the default laptop takes what is not meant for another one')
       handle = await start()
       // After the start, which imports this laptop's list the first time.
@@ -497,7 +539,7 @@ async function main(): Promise<void> {
           log.error({ err: error }, 'error while stopping the orchestrator')
         })
         // Hands the record over at once on a clean stop.
-        .then(() => failover?.stop())
+        .then(() => (signal === 'retired' ? undefined : failover?.stop()))
         .finally(() => {
           closePool(pool)
             .catch(() => {
@@ -513,6 +555,26 @@ async function main(): Promise<void> {
     failover?.attach({ setSlack: (connected) => handle.setSlack(connected), setPaused: (paused) => handle.setPaused(paused) })
     process.on('SIGINT', () => shutdown('SIGINT'))
     process.on('SIGTERM', () => shutdown('SIGTERM'))
+    let retiring = false
+    const retire = async (): Promise<void> => {
+      if (retiring || shuttingDown) return
+      retiring = true
+      clearInterval(healthTimer)
+      keySync?.stop()
+      log.info('restarting: handing over to a new daemon; runs started here carry on to their end')
+      // First, so the failover loop cannot reconnect Slack here.
+      await failover?.stop()
+      const left = await handle.retire()
+      tellParent({ type: 'left' })
+      await left.finished
+      shutdown('retired')
+    }
+    onRetire = () => void retire()
+    onOrphaned = () => {
+      if (!retiring) shutdown('parent gone', 1)
+    }
+    tellParent({ type: 'ready' })
+    if (retireRequested) void retire()
   } catch (error) {
     await closePool(pool)
     throw error
@@ -524,7 +586,25 @@ async function main(): Promise<void> {
 // path to this file when it is run directly, e.g. `node
 // dist/scripts/relay-orchestrator.js`, not when a test file imports it.
 const isEntryPoint = process.argv[1] !== undefined && fileURLToPath(import.meta.url) === process.argv[1]
-if (isEntryPoint) {
+if (isEntryPoint && process.env[DAEMON_ROLE_ENV] !== 'daemon') {
+  const stateFile = join(resolveRelayHome().path, 'run', 'relay-supervisor.pid')
+  const script = fileURLToPath(import.meta.url)
+  superviseDaemon({
+    spawnChild: (retiring) => fork(script, [], { env: { ...process.env, [DAEMON_ROLE_ENV]: 'daemon', ...(retiring ? { RELAY_RETIRING: '1' } : {}) }, detached: true, stdio: 'inherit' }),
+    inherited: retiringFrom(stateFile),
+    isAlive: isRelayDaemon,
+    killPid: (pid, signal) => {
+      if (isRelayDaemon(pid)) process.kill(pid, signal)
+    },
+    signals: process,
+    // The record stays: after a crash the next parent reads which daemons are still retiring.
+    exit: (code) => process.exit(code),
+    writeState: (line) => writeStateFile(stateFile, line),
+    pid: process.pid,
+  })
+} else if (isEntryPoint) {
+  // Nothing this daemon starts is a daemon.
+  delete process.env[DAEMON_ROLE_ENV]
   main().catch((error: unknown) => {
     // Never a secret: nothing on this path interpolates a token into an
     // error message, matching scripts/slack-smoke.ts's own guarantee.

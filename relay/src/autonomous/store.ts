@@ -497,6 +497,15 @@ export async function addNote(pool: Pool | PoolClient, lease: Lease, note: strin
   return rowCount === 1
 }
 
+/** Tells a task's next turn it was cut off, and wakes it; not for a stopped or cancelled task, and only once. */
+export async function noteCutOff(pool: Pool, taskId: string, note: string): Promise<void> {
+  await pool.query(
+    `UPDATE autonomous_tasks SET pending_notes = pending_notes || to_jsonb($2::text), next_wakeup_at = now(), updated_at = now()
+     WHERE id = $1 AND cancel_requested_at IS NULL AND phase <> 'stopped' AND NOT (pending_notes ? $2)`,
+    [taskId, note],
+  )
+}
+
 /**
  * Removes what a turn read, in one statement so a message or note added
  * meanwhile is never lost: the events by id and the first `notesRead` notes.

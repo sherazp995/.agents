@@ -22,7 +22,7 @@ class RelayUpdateCase(unittest.TestCase):
         root = Path(self.tmp.name).resolve()
         self.relay = root / 'agents' / 'relay'
         (self.relay / 'bin').mkdir(parents=True)
-        for name in ('relay', 'relay-update'):
+        for name in ('relay', 'relay-update', 'relay-restart'):
             shutil.copy(CHECKOUT / 'relay' / 'bin' / name, self.relay / 'bin' / name)
         self.bin = root / 'fakebin'
         self.bin.mkdir()

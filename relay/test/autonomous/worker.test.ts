@@ -426,3 +426,18 @@ describe('runWorkerTurn', () => {
     expect(existsSync(marker)).toBe(false)
   })
 })
+
+describe('the chat session is named as soon as the CLI starts it', () => {
+  it('reports the session once, from claude init and codex thread.started, even when the turn then dies', async () => {
+    const dir = tempDir()
+    for (const [account, line, id] of [
+      [CLAUDE, '{"type":"system","subtype":"init","session_id":"s-early"}', 's-early'],
+      [CODEX, '{"type":"thread.started","thread_id":"t-early"}', 't-early'],
+    ] as const) {
+      const seen: string[] = []
+      const bin = script(dir, `cli-${id}`, `echo '${line}'; echo '${line}'; exit 1`)
+      const outcome = await runWorkerTurn(turn({ account, bin, onSession: (session) => seen.push(session) }))
+      expect([outcome.kind, seen]).toEqual(['failed', [id]])
+    }
+  })
+})

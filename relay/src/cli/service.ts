@@ -175,6 +175,8 @@ WorkingDirectory=${systemdValue(options.workingDirectory)}
 ${environment.map(([key, value]) => `Environment=${systemdQuoted(`${key}=${value}`)}\n`).join('')}ExecStart=${systemdCommandWord(options.nodePath)} ${systemdCommandWord(options.scriptPath)}
 Restart=on-failure
 RestartSec=10
+# A daemon that handed over finishes its runs after the one systemd watches goes.
+KillMode=process
 StandardOutput=append:${systemdValue(options.logPath)}
 StandardError=append:${systemdValue(options.logPath)}
 

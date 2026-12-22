@@ -43,6 +43,7 @@ import {
   loadAssignment,
   loadRun,
   recordAssignmentWorker,
+  recordAssignmentSession,
   recoverAssignment,
   renewAssignmentLease,
   requeueAssignment,
@@ -51,9 +52,11 @@ import {
   type AssignmentUpdate,
   type HostedAssignment,
 } from './store.js'
+import { heldByLiveDaemon, leftByDeadDaemon } from '../daemon/live-claim.js'
 import { MACHINE_MEMBER_LIMIT, type Assignment, type AssignmentLease, type SnapshotMember, type TeamHooks, type TeamRun, type TeamSchedulerDeps } from './types.js'
 
 const RETRY_LATER_MS = 30_000
+const ABANDONED_CHECK_MS = 30_000
 const LOGIN_WAIT_MS = 30 * 60_000
 /** A restart reruns a running assignment once; the next restart fails it. */
 const MAX_RESTARTS = 1
@@ -65,8 +68,6 @@ export type TeamSchedulerOptions = TeamSchedulerDeps & { readonly failover?: Fai
 
 export type TeamScheduler = TeamHooks & {
   wake(): void
-  /** Stops (true) or resumes (false) starting member turns, for the other laptop's migration; running ones carry on. */
-  setPaused(paused: boolean): void
 }
 
 export function createTeamScheduler(deps: TeamSchedulerOptions): TeamScheduler {
@@ -77,8 +78,25 @@ export function createTeamScheduler(deps: TeamSchedulerOptions): TeamScheduler {
   let stopping = false
   let paused = false
 
+  let abandonedCheckedAt = 0
+
+  /** A daemon that was handing over died: its members run again, since only start-up recovery would otherwise. */
+  async function recoverAbandoned(): Promise<void> {
+    if (Date.now() - abandonedCheckedAt < ABANDONED_CHECK_MS) return
+    abandonedCheckedAt = Date.now()
+    for (const assignment of await listInterruptedAssignments(deps.pool, deps.workspaceId)) {
+      if (assignment.state !== 'running' || running.has(assignment.id) || !leftByDeadDaemon(assignment, gate.host)) continue
+      if (assignment.workerPgid !== null) {
+        if (!(await killWorkerGroup(assignment.workerPgid))) continue
+        await clearAssignmentWorker(deps.pool, assignment.id, assignment.workerPgid)
+      }
+      await recoverAssignment(deps.pool, assignment, MAX_RESTARTS)
+    }
+  }
+
   async function tick(): Promise<void> {
     if (stopping || paused) return
+    await recoverAbandoned()
     const due = await listDueAssignments(deps.pool, deps.workspaceId)
     // With failover off an idle pass costs one query, as before.
     if (due.length === 0 && gate.host === null) return
@@ -93,7 +111,7 @@ export function createTeamScheduler(deps: TeamSchedulerOptions): TeamScheduler {
     for (const [teamId, count] of local) byTeam.set(teamId, Math.max(byTeam.get(teamId) ?? 0, count))
     for (const assignment of due) {
       if (stopping || paused || total >= machineLimit) return
-      if (running.has(assignment.id)) continue
+      if (running.has(assignment.id) || heldByLiveDaemon(assignment, gate.host)) continue
       const teamRunning = byTeam.get(assignment.teamId) ?? 0
       if (teamRunning >= assignment.memberLimit) continue
       const held = await acquireAssignmentLease(deps.pool, assignment.id, deps.owner, ttlMs, { host: gate.host, isDefault: gate.isDefault() })
@@ -178,10 +196,15 @@ export function createTeamScheduler(deps: TeamSchedulerOptions): TeamScheduler {
       },
       subject,
     }
+    let session: Promise<unknown> = Promise.resolve()
+    context.onSession = ({ sessionId, accountKey }) => {
+      session = recordAssignmentSession(deps.pool, lease, sessionId, accountKey).catch((error: unknown) => deps.log.warn({ err: error, assignmentId: assignment.id }, 'could not save the member\'s session'))
+    }
     let result: TurnResult
     try {
       result = await deps.runTurn(context)
     } finally {
+      await session
       if (workerPgid !== null && (await killWorkerGroup(workerPgid))) await clearAssignmentWorker(deps.pool, assignment.id, workerPgid)
     }
     if (isLost()) return
@@ -321,7 +344,7 @@ export function createTeamScheduler(deps: TeamSchedulerOptions): TeamScheduler {
   async function recoverGone(restarted: boolean): Promise<void> {
     const host = gate.host
     for (const assignment of await listInterruptedAssignments(deps.pool, deps.workspaceId)) {
-      if (running.has(assignment.id)) continue
+      if (running.has(assignment.id) || heldByLiveDaemon(assignment, host)) continue
       const own = isOwnWorker(assignment.workerHost, host)
       if (restarted && own && assignment.workerPgid !== null) {
         if (!(await killWorkerGroup(assignment.workerPgid))) {
@@ -347,6 +370,7 @@ export function createTeamScheduler(deps: TeamSchedulerOptions): TeamScheduler {
   return {
     tick,
     stopTask,
+    busy: () => running.size > 0,
     async killAll() {
       for (const entry of running.values()) entry.controller.abort()
       const tasks = new Set((await listLiveAssignments(deps.pool, deps.workspaceId)).map((assignment) => assignment.taskId))
@@ -358,6 +382,7 @@ export function createTeamScheduler(deps: TeamSchedulerOptions): TeamScheduler {
         return
       }
       for (const assignment of await listInterruptedAssignments(deps.pool, deps.workspaceId)) {
+        if (heldByLiveDaemon(assignment, null)) continue
         if (assignment.workerPgid !== null) {
           if (!(await killWorkerGroup(assignment.workerPgid))) {
             // Never run a second worker beside one that would not exit.
