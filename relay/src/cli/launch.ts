@@ -27,6 +27,7 @@ import { CodexChatWatch, codexChatFromArgs, codexMarkerLine, codexResumeArgs, li
 import { blockedReasonIn, chooseAccount, COOLDOWN_MS, type Account, type AccountClient, type BlockedReason, type CooldownStore } from '../autonomous/accounts.js'
 import { knownHomes } from '../failover/paths.js'
 import { buildReplyCommand } from '../live/control.js'
+import { STATUS_HINT } from '../tasks/status-marker.js'
 import { listMembers, projectForFolder, type Project, type TeamMember } from '../projects/store.js'
 import type { SecretProvider } from '../secrets/provider.js'
 import { readReaderKey } from '../worker-env/keys.js'
@@ -90,6 +91,7 @@ export function chatBrief(client: AccountClient, params: { thread: LaunchThread 
     lines.push(
       `This chat was started with \`relay ${client}\` and has a Slack thread (channel ${thread.channel}, thread ${thread.thread}).`,
       `Post in it with: ${buildReplyCommand(thread)}`,
+      STATUS_HINT,
       client === 'claude'
         ? 'Messages people send in that thread are pushed into this chat; answer them in the thread with that command.'
         : "Messages people send in that thread reach this chat once Relay has linked it (the terminal says when); until then Relay's own loop answers them. Answer them in the thread with that command.",

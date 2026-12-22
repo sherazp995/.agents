@@ -14,6 +14,7 @@ import { taskRunsHereSql, type Placement } from '../failover/ownership.js'
 import type { Pool, PoolClient } from 'pg'
 import type { ChatAction, ChatRef } from '../chat/contract.js'
 import { insertActiveSession, toSession, type FindOrCreateSessionParams, type Session, type SessionRow } from '../sessions/store.js'
+import { noteNewInput } from '../tasks/status-store.js'
 
 export const AUTONOMOUS_PHASES = [
   'intake',
@@ -183,6 +184,7 @@ export async function intakeMention(pool: Pool, params: IntakeMentionParams): Pr
          RETURNING *`,
         [params.workspaceId, session.id, params.principalId, JSON.stringify([params.event]), JSON.stringify(params.files), params.event.id, chat?.sessionId ?? null, chat?.cwd ?? chatCwd ?? params.chatCwd ?? null, params.readOnly === true],
       )
+      await noteNewInput(client, session.id, params.event.text)
       return { kind: 'created', task: toTask(requireRow(rows[0])), session }
     }
 
@@ -253,7 +255,10 @@ async function appendEventInTransaction(
      RETURNING *`,
     [sessionId, JSON.stringify([event]), JSON.stringify(files), event.id],
   )
-  if (rows[0]) return { task: toTask(rows[0]), duplicate: false }
+  if (rows[0]) {
+    await noteNewInput(client, sessionId, event.text)
+    return { task: toTask(rows[0]), duplicate: false }
+  }
   const existing = await client.query<TaskRow>('SELECT * FROM autonomous_tasks WHERE session_id = $1', [sessionId])
   return { task: toTask(requireRow(existing.rows[0])), duplicate: true }
 }

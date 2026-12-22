@@ -127,6 +127,26 @@ describe('autonomous scheduler', () => {
     return { calls, tick: record('tick'), killAll: record('killAll'), recover: record('recover'), stop: record('stop'), stopTask: async (taskId: string) => void calls.push(`stopTask:${taskId}`) }
   }
 
+  it('strips the status line before posting and saves it only when no newer message waits', async () => {
+    const { workspaceId, say } = await newTask()
+    const status = async () => (await pool.query('SELECT state, note FROM thread_status WHERE workspace_id = $1', [workspaceId])).rows[0]
+    const h = harness([
+      async () => {
+        await say('one more thing')
+        return reply('Done.\n[[relay-status: finished]]')
+      },
+      async () => reply('Which branch?\n[[relay-status: needs-you | Which branch?]]'),
+    ])
+    const s = scheduler(workspaceId, h)
+
+    await s.tick()
+    expect(await status()).toEqual({ state: 'working', note: '' })
+    await s.tick()
+
+    expect(h.posts).toEqual(['Done.', 'Which branch?'])
+    expect(await status()).toEqual({ state: 'needs_you', note: 'Which branch?' })
+  })
+
   it("calls the team's hooks: recover at start, tick each pass, killAll on the kill switch (with Stop's cleanup per task), stop at shutdown", async () => {
     const { workspaceId, task } = await newTask()
     const h = harness([])

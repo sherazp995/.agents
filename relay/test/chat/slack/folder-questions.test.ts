@@ -81,6 +81,24 @@ describe('FolderQuestions.forNewThread for a project channel', () => {
   })
 })
 
+describe('FolderQuestions records for relay tasks', () => {
+  it('reports a question when it starts waiting and when a folder or stop ends it', async () => {
+    const seen: string[] = []
+    const asking = new FolderQuestions({
+      lookup: async () => ({ kind: 'folder', path: missing }),
+      home,
+      onAsked: (threadRef, principalId) => seen.push(`asked ${threadRef} ${principalId}`),
+      onClosed: (threadRef) => seen.push(`closed ${threadRef}`),
+    })
+    await asking.forNewThread('C1:1', 'C1', 'p1', request)
+    asking.answer('C1:1', 'p1', join(home, 'web'))
+    await asking.forNewThread('C1:2', 'C1', 'p1', request)
+    asking.cancel('C1:2', 'someone-else')
+    asking.cancel('C1:2', 'p1')
+    expect(seen).toEqual(['asked C1:1 p1', 'closed C1:1', 'asked C1:2 p1', 'closed C1:2'])
+  })
+})
+
 describe('FolderQuestions.answer', () => {
   async function waiting(clock = { now: 0 }) {
     const folders = questions({ kind: 'folder', path: missing }, clock)

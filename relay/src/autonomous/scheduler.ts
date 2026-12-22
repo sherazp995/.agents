@@ -71,6 +71,9 @@ import type { HandedReply, TurnInbox, TurnOutcome } from './worker.js'
 import type { TurnSubject } from './turn-runner.js'
 import type { TeamHooks } from '../teams/types.js'
 import { splitForSlack } from '../chat/slack/split.js'
+import { extractStatus } from '../tasks/status-marker.js'
+import { reportStatus } from '../tasks/status-store.js'
+import { deliverTerminalReplies, refuseTerminalReplies } from '../tasks/terminal-replies.js'
 
 export const DEFAULT_LEASE_TTL_MS = 60_000
 export const DEFAULT_TICK_MS = 2_000
@@ -270,6 +273,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   let paused = false
   let ticking: Promise<void> | undefined
   const placement = (): Placement => ({ host: gate.host, isDefault: gate.isDefault() })
+  const terminalDeps = { pool: deps.pool, workspaceId: deps.workspaceId, post: deps.post, log: deps.log }
   // The env problem each thread was last told about, so a retry every 30 seconds does not repeat the note.
   const envNoted = new Map<string, string>()
 
@@ -293,6 +297,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     if (stopping) return
     if (await deps.isKillSwitchEngaged()) {
       for (const { controller } of running.values()) controller.abort()
+      await refuseTerminalReplies(terminalDeps, placement(), 'the kill switch is engaged')
       // Members of every task, done and blocked ones included.
       await deps.team?.killAll()
       for (const task of await listOpenTasks(deps.pool, deps.workspaceId)) {
@@ -306,6 +311,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     if (paused) return
     await markInterrupted()
     await deps.effects.sweep()
+    await deliverTerminalReplies(terminalDeps, placement())
     const due = await listDueWakeups(deps.pool, deps.workspaceId, placement())
     for (const task of due) {
       if (running.has(task.id) || stopping || paused) continue
@@ -563,8 +569,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
    * transaction; nothing is posted without the lease. `after` chains the post
    * behind an earlier reply of the same turn. Returns the last post's id.
    */
-  async function finishTurn(task: AutonomousTask, lease: Lease, input: Parameters<typeof consumeTurnInput>[2], update: TaskUpdate, text: string, after?: string): Promise<string | undefined> {
+  async function finishTurn(task: AutonomousTask, lease: Lease, input: Parameters<typeof consumeTurnInput>[2], update: TaskUpdate, reply: string, after?: string): Promise<string | undefined> {
     const ref = await deps.replyRef(task)
+    let { text, report } = extractStatus(reply)
     // A guest turn's first reply of the turn says whose thread this is (README, "Failover").
     if (after === undefined && text.trim() !== '' && gate.host !== null) {
       const place = await guestPlace(deps.pool, task.sessionId)
@@ -573,6 +580,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     return inTransaction(deps.pool, async (client) => {
       if (Object.keys(update).length > 0 && !(await updateTask(client, lease, update))) return undefined
       if (!(await consumeTurnInput(client, lease, input))) return undefined
+      // After the input is consumed, so a report survives only when nothing newer still waits.
+      if (report !== null) await reportStatus(client, task.sessionId, report)
       if (text.trim() === '') return undefined
       // A whole turn's text can pass one Slack message's limit: post it in parts, each sent only after the one before it.
       let last = after

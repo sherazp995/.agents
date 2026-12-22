@@ -47,6 +47,21 @@ describe('relay live say', () => {
     )
   })
 
+  it('records the status an open chat reports, by flag or by line, and posts no status line', async () => {
+    const workspaceId = await resolveWorkspaceId(pool, 'slack', `T_${randomUUID()}`)
+    const principalId = await provisionPrincipal(pool, workspaceId, 'slack', `U_${randomUUID()}`, 'Operator', ['operator'])
+    await findOrCreateSession(pool, { workspaceId, principalId, adapter: 'slack', threadRef: 'D1:3.1' })
+    const say = (text: string, status?: { state: 'waiting'; note: string }) => runLiveSay({ pool, workspaceId, channel: 'D1', thread: '3.1', text, ...(status ? { status } : {}) })
+    const saved = async () => (await pool.query('SELECT state, note FROM thread_status WHERE workspace_id = $1', [workspaceId])).rows[0]
+
+    await say('Which one?\n[[relay-status: needs-you | Which one?]]')
+    expect(await saved()).toEqual({ state: 'needs_you', note: 'Which one?' })
+    await say('Asked the reviewer.', { state: 'waiting', note: 'reviewer' })
+    expect(await saved()).toEqual({ state: 'waiting', note: 'reviewer' })
+    const { rows } = await pool.query(`SELECT action->>'text' AS text FROM outbox WHERE workspace_id = $1 ORDER BY created_at`, [workspaceId])
+    expect(rows).toEqual([{ text: 'Which one?' }, { text: 'Asked the reviewer.' }])
+  })
+
   it('attaches a file after the text, and refuses one over the size limit', async () => {
     const workspaceId = await resolveWorkspaceId(pool, 'slack', `T_${randomUUID()}`)
     const principalId = await provisionPrincipal(pool, workspaceId, 'slack', `U_${randomUUID()}`, 'Operator', ['operator'])

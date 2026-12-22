@@ -110,6 +110,7 @@ import { ShellJobs } from './shell/job.js'
 import type { ShellReplyPort } from './shell/types.js'
 import { routeShellEvent } from './shell/chat-route.js'
 import { shellReplyBlocks } from './chat/slack/shell-password.js'
+import { dropFolderQuestions, folderQuestionRecords } from './tasks/status-store.js'
 
 /**
  * How long a parked message waits for a live session to collect it before
@@ -1569,7 +1570,9 @@ export async function startOrchestrator(
   const folderQuestions = new FolderQuestions({
     lookup: (channel) => lookupChannelFolder(fetchPurpose, channel),
     projectFolder: async (channel) => (projectWorkspaceId === undefined ? undefined : projectFolderForChannel(pool, projectWorkspaceId, channel)),
+    ...folderQuestionRecords(pool, () => projectWorkspaceId, log, options.failover?.host ?? ''),
   })
+  await dropFolderQuestions(pool, undefined, undefined, options.failover?.host ?? '')
   // The shell from Slack (src/shell/). Built before the adapter so the adapter can route its password
   // buttons here; the Slack reply port, the workspace and the kill switch are bound once they exist.
   let shellReplies: ShellReplyPort | undefined

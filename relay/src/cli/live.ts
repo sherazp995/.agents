@@ -33,6 +33,8 @@ import { MARKDOWN_BLOCK_MAX_CHARS } from '../chat/slack/adapter.js'
 import { composeThreadRef } from '../chat/slack/events.js'
 import { scrubSecrets } from '../secrets/scrubber.js'
 import { queueUpload, readUploadFile } from './upload.js'
+import { extractStatus, STATUS_HINT, type StatusReport } from '../tasks/status-marker.js'
+import { reportStatus } from '../tasks/status-store.js'
 
 /** How long `wait` blocks before reporting nothing arrived. Bounded rather than infinite so the caller regains control and can decide whether to wait again. */
 export const DEFAULT_WAIT_SECONDS = 1500
@@ -107,6 +109,7 @@ export async function runLiveWait(params: LiveWaitParams): Promise<string> {
     '=== END ===',
     ...legendLines(message.body, await loadNames(params.pool, params.workspaceId).catch(() => undefined)),
     `reply with: ${buildReplyCommand({ channel: params.channel, thread: params.thread })}`,
+    STATUS_HINT,
   ].join('\n')
 }
 
@@ -221,6 +224,7 @@ export async function runLiveDrain(pool: Pool, workspaceId: string): Promise<str
       '=== END ===',
       ...legendLines(message.body, names),
       `reply with: ${buildReplyCommand(ref)}`,
+      STATUS_HINT,
     ].join('\n')
   })
 
@@ -248,7 +252,7 @@ async function queueStatusPost(pool: Pool, workspaceId: string, ref: { channel: 
   }
 }
 
-export type LiveSayParams = LiveClaimParams & { readonly text: string; readonly file?: string }
+export type LiveSayParams = LiveClaimParams & { readonly text: string; readonly file?: string; readonly status?: StatusReport }
 
 /**
  * Posts an answer back into the thread, and attaches a file when one is
@@ -257,8 +261,9 @@ export type LiveSayParams = LiveClaimParams & { readonly text: string; readonly 
  * prompt.
  */
 export async function runLiveSay(params: LiveSayParams): Promise<string> {
-  await resolveSessionId(params)
-  const text = scrubSecrets(params.text.trim())
+  const sessionId = await resolveSessionId(params)
+  const reply = extractStatus(params.text.trim())
+  const text = scrubSecrets(reply.text)
   if (text === '' && params.file === undefined) throw new Error('nothing to post: give --text, --file, or both')
   // Read before anything is queued, so a bad path posts nothing.
   const file = params.file !== undefined ? await readUploadFile(params.file) : undefined
@@ -266,6 +271,13 @@ export async function runLiveSay(params: LiveSayParams): Promise<string> {
   const statusId = text === '' ? undefined : await queueStatusPost(params.pool, params.workspaceId, ref, text)
   if (file) await queueUpload(params.pool, params.workspaceId, ref, file)
   const threadRef = composeThreadRef(params.channel, params.thread)
+  // After the post is queued: a failed status write must not lose the reply.
+  const status = params.status ?? reply.report
+  if (status) {
+    await reportStatus(params.pool, sessionId, status).catch((error: unknown) => {
+      process.stderr.write(`relay: the status was not recorded: ${error instanceof Error ? error.message : String(error)}\n`)
+    })
+  }
   // A file alone gets no id: only a text post can be edited later.
   if (statusId === undefined) return `queued for ${threadRef}; the relay daemon posts it.`
   return `queued ${statusId} for ${threadRef}; the relay daemon posts it. Edit it later with: ${buildEditCommand(ref, statusId)}`

@@ -27,6 +27,7 @@ import type { Pool, PoolClient } from 'pg'
 import { defaultExecFile, hasLiveClaudeProcess } from '../sessions/liveness.js'
 import type { ExecFileFn } from '../sessions/liveness.js'
 import { defaultCodexChatLookup, type CodexChatLookup } from './open-codex.js'
+import { noteNewInput } from '../tasks/status-store.js'
 
 /**
  * Thrown when a session already has a waiter. Distinct from "no message
@@ -333,6 +334,7 @@ export async function enqueueLiveControlMessage(
     // pg_notify rather than a literal NOTIFY, because the channel name is a
     // value here and pg_notify takes it as a bind parameter.
     await client.query('SELECT pg_notify($1, $2)', [liveControlChannel(params.sessionId), rows[0]?.id ?? ''])
+    await noteNewInput(client, params.sessionId, params.body)
     await client.query('COMMIT')
     const id = rows[0]?.id
     if (!id) throw new Error('enqueueLiveControlMessage: insert returned no id')

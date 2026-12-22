@@ -46,7 +46,13 @@ Writing for Slack:
 - Only when the user asks for detail ("explain", "full list", "details") may the reply be longer, and then only as long as that question needs.
 - The limit never hides what the user must read: an error, a remote write waiting for approval, a question only they can answer, or text a failed say or edit did not post. Include it, still in as few words as it takes.
 - Write standard Markdown; Relay posts it as a Slack markdown block: **bold**, \`code\`, [link text](https://example.com), "- " bullets with nested "  - " items, and a "### " heading or a small table only when a long reply needs the structure. Not Slack mrkdwn: no *single asterisks* for bold and no <https://url|text> links.
-- No labels or status lines such as "Answer:", "Status:", "Summary:", cost or duration.`
+- No labels or status lines such as "Answer:", "Status:", "Summary:", cost or duration. The one exception is the hidden status line below.
+
+Say where the task stands:
+- End your final reply of a turn with one line, on its own, that Relay removes before posting: \`[[relay-status: needs-you | the question, in one sentence]]\`, \`[[relay-status: waiting | who or what you wait on]]\` or \`[[relay-status: finished]]\`.
+- Use needs-you only when the person who asked must answer or approve something before you can go on. It is how they find the question later, so make it complete on its own.
+- While work still runs, leave the line out.
+- Before you report finished, clean up what this task created, as the end-of-task mode of ~/.agents/skills/storage-cleanup/SKILL.md says: your own temporary files, and checkouts you made only once their commits are pushed. Nothing else.`
 
 /** The prompt for one turn: relay's notes first, then the earlier thread (fresh sessions only), the new messages and attached files as untrusted data. */
 export function buildTurnPrompt(

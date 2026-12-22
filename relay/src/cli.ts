@@ -12,6 +12,8 @@ import { runLiveWho } from './cli/live-who.js'
 import { runNotify } from './cli/notify.js'
 import { runUi } from './cli/ui.js'
 import { registerTeamCommands } from './cli/team.js'
+import { registerTasksCommands } from './cli/tasks.js'
+import type { StatusReport } from './tasks/status-marker.js'
 import { DEFAULT_UI_PORT } from './config/schema.js'
 import { spawn } from 'node:child_process'
 import { runInstallService, runUninstallService, serviceBinaries, serviceInstalled } from './cli/service.js'
@@ -229,6 +231,12 @@ export function parseTimeoutSeconds(raw: string | undefined): number {
   return parsed
 }
 
+function statusOf(options: { needs?: string; waiting?: string; done?: boolean }): { status?: StatusReport } {
+  if (options.needs !== undefined) return { status: { state: 'needs_you', note: options.needs } }
+  if (options.waiting !== undefined) return { status: { state: 'waiting', note: options.waiting } }
+  return options.done === true ? { status: { state: 'finished', note: '' } } : {}
+}
+
 async function withLivePool(options: LiveOptions, fn: (pool: Pool, workspaceId: string) => Promise<string>): Promise<void> {
   await withWorkspacePool(options.config, fn)
 }
@@ -282,9 +290,12 @@ liveOptions(liveCommand.command('say'))
   .description('Post an answer back into the thread, with an optional file')
   .option('--text <text>', 'the message to post')
   .option('--file <path>', 'a file to attach, such as a .md report (up to 100 MB)')
-  .action(async (options: LiveOptions & { file?: string }) => {
+  .option('--needs <question>', 'this thread now waits on an answer from its requester')
+  .option('--waiting <who>', 'this thread now waits on someone else')
+  .option('--done', 'the work in this thread is finished')
+  .action(async (options: LiveOptions & { file?: string; needs?: string; waiting?: string; done?: boolean }) => {
     await withLivePool(options, (pool, workspaceId) =>
-      runLiveSay({ pool, workspaceId, channel: options.channel, thread: options.thread, text: options.text ?? '', ...(options.file ? { file: options.file } : {}) }),
+      runLiveSay({ pool, workspaceId, channel: options.channel, thread: options.thread, text: options.text ?? '', ...(options.file ? { file: options.file } : {}), ...statusOf(options) }),
     )
   })
 
@@ -528,6 +539,7 @@ program
   })
 
 registerTeamCommands(program)
+registerTasksCommands(program, withWorkspacePool, defaultConfigPath())
 
 const reposCommand = program.command('repos').description('Manage the repositories Relay may work in (config/repos.yaml)')
 

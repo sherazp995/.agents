@@ -45,6 +45,11 @@ describe('WORKER_BRIEF', () => {
     expect(WORKER_BRIEF).toContain('never resume the old one with SendMessage')
   })
 
+  it('asks for the hidden status line and a cleanup before reporting finished', () => {
+    for (const state of ['needs-you', 'waiting', 'finished']) expect(WORKER_BRIEF).toContain(`[[relay-status: ${state}`)
+    expect(WORKER_BRIEF).toContain('storage-cleanup/SKILL.md')
+  })
+
   it('says a remote write waits for approval in the thread, and asks for nothing else', () => {
     expect(WORKER_BRIEF).toContain('waits for the user\'s approval in the thread')
     for (const gone of ['JSON', 'plan', 'worktree', 'remote_write']) expect(WORKER_BRIEF).not.toContain(gone)

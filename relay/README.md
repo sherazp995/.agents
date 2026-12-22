@@ -912,6 +912,18 @@ between them. An app made from an older manifest still has `/relay`,
 
 ---
 
+## Tasks
+
+`relay tasks`, from any folder, lists what each thread is doing: needs you, running or queued, waiting, not reported, unknown (on the other laptop), finished. The `/unblock` skill goes through it with you.
+
+- A task is named by its ticket (`SCRUM-395`), else its pull request (`web#12`, `PR#12`), else a short id. Threads sharing a name are subtasks of one task; `relay tasks key <id> <name>` names one by hand.
+- A new thread that names a ticket or PR and says to continue it takes the task over: answers by that name go there, and older threads show only with `--all`. `relay tasks takeover <id>` does it by hand; a new message in an old thread brings it back.
+- Each reply ends with a hidden `[[relay-status: ...]]` line that Relay removes before posting. Open chats pass `relay live say --needs`, `--waiting` or `--done` instead, or the same line.
+- `relay tasks reply <id> --revision <n> --text "..."` answers as `launcher.dm_to`, which must be set and be an owner. The thread shows the answer at once; the daemon then checks it again and hands it to the task. Commands, open chats, guest conversations and ended tasks are refused. Answering needs Slack chats on (`autonomous.enabled`), which is what delivers them.
+- `relay tasks close <id>` hides a thread until a new message. `relay tasks guess` records a catch-up guess.
+- A task cleans up its own temporary files and pushed checkouts before it reports finished.
+- The list reads the database, so it works with the daemon down; answers wait for it.
+
 ## Reminders
 
 A Slack channel reminder that mentions Relay (`/remind #channel "@Relay give me today's status update" every weekday at 7:45am`) fires as a Slackbot message. Relay takes it only in a saved reminder channel, each with the owner it runs as. Autonomous mode must be on. It answers in a thread on the reminder, like a mention.

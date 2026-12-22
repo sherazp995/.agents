@@ -65,6 +65,7 @@ import { createSessionEnvs, type SessionEnvs } from '../worker-env/sessions.js'
 import { slackChannelPurpose } from '../chat/slack/channel-folder.js'
 import type { AutonomousRouting } from '../orchestrator.js'
 import { principalIsOwner } from '../tenancy/access.js'
+import { reportStatus } from '../tasks/status-store.js'
 
 export type AutonomousConfig = NonNullable<RelayConfig['autonomous']>
 
@@ -465,5 +466,7 @@ export async function placeTaskTurn(deps: PlaceTurnDeps, task: AutonomousTask, l
     return { ...task, chatCwd: named }
   }
   await deps.tell(task, missingFolderText(folder.missing))
+  // The thread already has the question; a failed listing write must not fail the turn.
+  await reportStatus(deps.pool, task.sessionId, { state: 'needs_you', note: missingFolderText(folder.missing) }, { evenWithPending: true }).catch(() => undefined)
   return null
 }

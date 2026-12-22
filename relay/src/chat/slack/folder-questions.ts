@@ -59,6 +59,9 @@ export type FolderQuestionsDeps = {
   readonly projectFolder?: (channel: string) => Promise<string | undefined>
   readonly now?: () => number
   readonly home?: string
+  /** Told when a question starts waiting and when it stops, so `relay tasks` can list it. */
+  readonly onAsked?: (threadRef: string, principalId: string, question: string, ttlMs: number) => void
+  readonly onClosed?: (threadRef: string) => void
 }
 
 export class FolderQuestions {
@@ -67,12 +70,16 @@ export class FolderQuestions {
   readonly #now: () => number
   readonly #home: string
   readonly #waiting = new Map<string, Waiting>()
+  readonly #onAsked: NonNullable<FolderQuestionsDeps['onAsked']>
+  readonly #onClosed: NonNullable<FolderQuestionsDeps['onClosed']>
 
   constructor(deps: FolderQuestionsDeps) {
     this.#lookup = deps.lookup
     this.#projectFolder = deps.projectFolder ?? (async () => undefined)
     this.#now = deps.now ?? Date.now
     this.#home = deps.home ?? homedir()
+    this.#onAsked = deps.onAsked ?? (() => {})
+    this.#onClosed = deps.onClosed ?? (() => {})
   }
 
   /** Where a new thread's session runs. When the channel's folder is missing, `request` waits for `principalId` to name one. */
@@ -111,7 +118,9 @@ export class FolderQuestions {
   #ask(threadRef: string, principalId: string, request: WaitingRequest, missing: string, source: 'description' | 'project'): NewThreadFolder {
     this.#prune()
     this.#waiting.set(threadRef, { request, principalId, expiresAt: this.#now() + WAITING_TTL_MS })
-    return { kind: 'asked', text: questionText(missing, source) }
+    const text = questionText(missing, source)
+    this.#onAsked(threadRef, principalId, text, WAITING_TTL_MS)
+    return { kind: 'asked', text }
   }
 
   isWaiting(threadRef: string): boolean {
@@ -128,12 +137,14 @@ export class FolderQuestions {
     const folder = first !== undefined && isFolder(expandFolderPath(first, this.#home)) ? expandFolderPath(first, this.#home) : namedFolder(text, this.#home)
     if (folder === undefined) return { kind: 'ask_again', text: ASK_AGAIN_TEXT }
     this.#waiting.delete(threadRef)
+    this.#onClosed(threadRef)
     return { kind: 'claimed', request: waiting.request, folder }
   }
 
   /** "stop" from the requester in a waiting thread; false when nothing of theirs was waiting. */
   cancel(threadRef: string, principalId: string): boolean {
     if (this.#current(threadRef)?.principalId !== principalId) return false
+    this.#onClosed(threadRef)
     return this.#waiting.delete(threadRef)
   }
 
