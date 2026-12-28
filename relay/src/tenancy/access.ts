@@ -38,16 +38,19 @@ export async function platformUserIsOwner(pool: Pool, workspaceId: string, platf
  * Why a member may not post in `thread`, or undefined when they may. A
  * member acts only in a new thread (no session yet) or one they started,
  * and never in a direct or live chat thread, even their own: both reach
- * the owner's machine unmediated. An owner never reaches this check.
+ * the owner's machine unmediated. The exception is a thread the owner
+ * opened to them with `relay notify` (src/live/shared-thread.ts), where
+ * what they write is marked with their standing. An owner never reaches
+ * this check.
  */
 export async function memberRefusal(
   pool: Pool,
   workspaceId: string,
   principalId: string,
-  thread: Pick<Session, 'id' | 'principalId' | 'mode'> | null,
+  thread: (Pick<Session, 'id' | 'principalId' | 'mode'> & { shared?: boolean }) | null,
   codexChat?: CodexChatLookup,
 ): Promise<string | undefined> {
-  if (thread === null) return undefined
+  if (thread === null || thread.shared === true) return undefined
   if (thread.principalId !== principalId) return NOT_YOUR_THREAD_REPLY
   if (thread.mode === 'direct' || (await isLiveControlled(pool, thread.id, workspaceId, undefined, codexChat))) return OWNER_ONLY_REPLY
   return undefined

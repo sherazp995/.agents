@@ -9,7 +9,7 @@ import { readAccountPool, RedisCooldownStore } from './autonomous/accounts.js'
 import { codexVersion, isProvenEligible, readCodexEligibility } from './autonomous/codex-probe.js'
 import { closeRedis, createRedis, waitForReady } from './redis/client.js'
 import { runLiveWho } from './cli/live-who.js'
-import { runNotify } from './cli/notify.js'
+import { notifyReport, runNotify } from './cli/notify.js'
 import { runUi } from './cli/ui.js'
 import { registerTeamCommands } from './cli/team.js'
 import { registerTasksCommands } from './cli/tasks.js'
@@ -473,15 +473,17 @@ principalsCommand
 
 program
   .command('notify')
-  .description('Message the user in Slack by DM (the operators by default); the running daemon sends it')
+  .description('Message yourself, one person, or a channel in Slack; the running daemon sends it')
   .argument('[text]', 'a short message in standard Markdown; read from stdin when left out')
-  .option('--to <slack user id>', 'a mapped Slack user to message instead of the operators')
+  .option('--to <person>', 'a person added to Relay to DM, by name or Slack id, instead of yourself')
+  .option('--channel <channel>', 'a channel Relay is in to post to, by name or id')
+  .option('--ask <person>', 'the person who decides in the thread; they are mentioned')
   .option('--workspace-id <uuid>', 'the workspace, when more than one Slack workspace exists')
   .option('--no-attach', 'do not route replies back to the Claude Code chat running this command')
-  .option('--file <path>', 'a file to post in the DM thread, such as a .md plan to review (up to 100 MB)')
+  .option('--file <path>', 'a file to post in the thread, such as a .md plan to review (up to 100 MB)')
   .option('--peer <name [ref]>', 'this chat exactly as ListAgents names it, e.g. "agents-39 [a1a227]", so replies reach it even when other chats share the folder')
   .option('-c, --config <path>', 'runtime config path', defaultConfigPath())
-  .action(async (text: string | undefined, options: { to?: string; workspaceId?: string; attach: boolean; peer?: string; file?: string; config: string }) => {
+  .action(async (text: string | undefined, options: { to?: string; channel?: string; ask?: string; workspaceId?: string; attach: boolean; peer?: string; file?: string; config: string }) => {
     const config = loadRelayConfig(options.config)
     const pool = createPool(await resolveOperatorDatabaseUrl(config, createSecretProvider(config)))
     try {
@@ -491,14 +493,14 @@ program
       const sent = await runNotify(pool, {
         text: body,
         ...(options.to ? { to: options.to } : {}),
+        ...(options.channel ? { channel: options.channel } : {}),
+        ...(options.ask ? { ask: options.ask } : {}),
+        ownerDm: config.launcher?.dm_to,
         ...(options.workspaceId ? { workspaceId: options.workspaceId } : {}),
         ...(chatId ? { attach: { engineSessionId: chatId, cwd: process.cwd(), ...(options.peer ? { peer: options.peer } : {}), ...(config.failover ? { host: config.failover.host } : {}) } } : {}),
         ...(options.file ? { file: options.file } : {}),
       })
-      for (const { userId, attached, fileQueued } of sent) {
-        const fileNote = options.file ? (fileQueued ? ' The file follows in the thread.' : ' The file was not sent: the DM did not go out in time.') : ''
-        process.stdout.write(`${chatId ? `${attached ? 'Sent' : 'Queued, not yet sent'} to ${userId}; ${attached ? 'replies come back to this chat' : 'a reply will start an autonomous task'}.` : `Queued for ${userId}.`}${fileNote}\n`)
-      }
+      process.stdout.write(`${notifyReport(sent, { fromChat: chatId !== undefined, file: options.file !== undefined })}\n`)
     } catch (error) {
       process.stderr.write(`relay notify failed: ${error instanceof Error ? error.message : String(error)}\n`)
       process.exitCode = 1

@@ -45,7 +45,7 @@ It writes `Approved: <date> <words>`, `Repo: <git toplevel>` and `Approved-sha25
 
 ## Guard
 
-The headless session runs with `--permission-mode bypassPermissions` (Claude) or `--dangerously-bypass-approvals-and-sandbox` (Codex, used only when claude is not installed), so it never stalls on a prompt. `hooks/bin/no-remote-writes` is its guard: a PreToolUse hook, run with `--fail-closed`, active only when `AGENTS_AUTONOMOUS_RUN` is set. The hub also registers it for every Claude and Codex session, where it acts only for the chat that owns a live here run. It blocks git push, gh writes, write requests to remote hosts, publishing, ssh and remote copies, posting MCP tools and Artifact publishing, and allows read-only gh, local git, `relay notify` and `relay live say` to the run's own thread. Scripts that make their own HTTP calls are not caught; the run prompt forbids them.
+The headless session runs with `--permission-mode bypassPermissions` (Claude) or `--dangerously-bypass-approvals-and-sandbox` (Codex, used only when claude is not installed), so it never stalls on a prompt. `hooks/bin/no-remote-writes` is its guard: a PreToolUse hook, run with `--fail-closed`, active only when `AGENTS_AUTONOMOUS_RUN` is set. The hub also registers it for every Claude and Codex session, where it acts only for the chat that owns a live here run. It blocks git push, gh writes, write requests to remote hosts, publishing, ssh and remote copies, posting MCP tools and Artifact publishing, and allows read-only gh, local git, `relay notify` to you (no `--to`, `--channel` or `--ask`) and `relay live say` to the run's own thread. Scripts that make their own HTTP calls are not caught; the run prompt forbids them.
 
 ## Files
 

@@ -37,6 +37,8 @@ const SESSION: Session = {
   mode: 'governed',
   courierTarget: null,
   engineKind: 'claude',
+      shared: false,
+      deciderPrincipalId: null,
     guestHost: null,
 }
 

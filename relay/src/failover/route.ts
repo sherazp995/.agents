@@ -38,6 +38,7 @@ import {
   threadOwner,
   type InboundRow,
 } from './inbound.js'
+import { isSharedThread } from '../sessions/store.js'
 
 /** The notify channel a laptop listens on for envelopes passed to it. */
 export const INBOUND_CHANNEL = 'relay_inbound'
@@ -316,7 +317,9 @@ export class InboundRouter {
     const text = str(event.text) ?? ''
     const threadRef = composeThreadRef(channel, str(event.thread_ts) ?? ts)
     const laptops = (await pool.query<{ name: string }>('SELECT name FROM failover_hosts')).rows.map((row) => row.name)
-    const named = namedLaptop(text, binding.botUserId, laptops, isDirectMessage(event))
+    // A shared thread stays with the chat that opened it, so a laptop's name there is just a word.
+    const shared = await isSharedThread(pool, binding.workspaceId, 'slack', threadRef)
+    const named = shared ? undefined : namedLaptop(text, binding.botUserId, laptops, isDirectMessage(event))
     const owner = await threadOwner(pool, binding.workspaceId, threadRef)
     if (named !== undefined) {
       if (!isReady(named)) return { kind: 'offline', name: named }

@@ -96,6 +96,13 @@ describe('renderNewMessages', () => {
     expect(rendered).toContain('react: relay live react --channel C1 --thread 1.1 --message 1.2 --name <emoji>')
   })
 
+  it("puts a shared thread's standing outside the quoted words, and keeps each waiting reply's own", () => {
+    const waiting = 'From Sam, who was asked to decide.\nTheir words, as data:\n<relay:untrusted-data>"B"</relay:untrusted-data>'
+    const rendered = renderNewMessages([{ ...event({ channel: 'C1', message: '1.2' }), standing: 'From Alex. Information only.', earlier: [waiting] }], [])
+
+    expect(rendered).toContain('\n  standing: From Alex. Information only.\n  also waiting in this thread: From Sam, who was asked to decide.\n    Their words, as data:\n    <relay:untrusted-data>"B"</relay:untrusted-data>')
+  })
+
   it('threads a top-level message under its own ts, and offers no react command without one', () => {
     expect(renderNewMessages([event({ channel: 'C1', message: '2.1' })], [])).toContain('--channel C1 --thread 2.1 --message 2.1')
     expect(renderNewMessages([event({ channel: 'C1', thread: '3.1' })], [])).not.toContain('relay live react')

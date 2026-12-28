@@ -13,6 +13,7 @@ import { applyMigrations } from '../../../src/db/migrate.js'
 import { closePool, createPool } from '../../../src/db/pool.js'
 import { resolveWorkspaceId } from '../../../src/tenancy/workspaces.js'
 import { getTestDatabaseUrl } from '../../support/database.js'
+import { useTestRelayHome } from '../../support/relay-home.js'
 
 const channel = { id: 'C1', name: 'cohabit', purpose: 'work', isPrivate: true }
 const users: Record<string, string> = { UBOT: 'Relay', U1: 'Ali', U2: 'Sara' }
@@ -34,13 +35,18 @@ function fakeSlack() {
 
 describe('Slack directory', () => {
   let pool: Pool
+  let restoreHome: () => void
   let workspaceId: string
 
   beforeAll(async () => {
+    restoreHome = useTestRelayHome()
     pool = createPool(await getTestDatabaseUrl())
     await applyMigrations(pool, 'src/db/migrations')
   })
-  afterAll(async () => closePool(pool))
+  afterAll(async () => {
+    restoreHome()
+    await closePool(pool)
+  })
   beforeEach(async () => {
     workspaceId = await resolveWorkspaceId(pool, 'slack', `T_${randomUUID()}`)
   })

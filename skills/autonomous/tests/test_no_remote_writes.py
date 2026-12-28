@@ -42,6 +42,9 @@ BLOCKED = [
     'rsync -av dist/ prod:/var/www',
     'ssh prod.example.com "touch x"',
     'relay daemon stop',
+    'relay notify --to Sam "run done"',
+    'relay notify --channel=releases "run done"',
+    'relay notify "run done" --ask Sam',
 ]
 
 ALLOWED = [

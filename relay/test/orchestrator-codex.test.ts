@@ -28,6 +28,7 @@ import { OWNER_ONLY_REPLY } from '../src/tenancy/access.js'
 import { provisionPrincipal } from '../src/tenancy/principals.js'
 import { resolveWorkspaceId } from '../src/tenancy/workspaces.js'
 import { getTestDatabaseUrl } from './support/database.js'
+import { useTestRelayHome } from './support/relay-home.js'
 
 const describeDb = process.env.RELAY_TEST_DATABASE_URL ? describe : describe.skip
 
@@ -67,14 +68,17 @@ const immediateSuccess: Engine = async (invocation) => ({
 
 describeDb('a Slack reply to a relay codex chat', () => {
   let pool: Pool
+  let restoreHome: () => void
 
   beforeAll(async () => {
+    restoreHome = useTestRelayHome()
     pool = createPool(await getTestDatabaseUrl())
     await applyMigrations(pool, 'src/db/migrations')
     registerBuiltinCapabilities()
   })
 
   afterAll(async () => {
+    restoreHome()
     await closePool(pool)
   })
 

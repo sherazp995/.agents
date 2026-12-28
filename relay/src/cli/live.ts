@@ -28,7 +28,7 @@ import {
 import { loadNames } from '../chat/slack/directory-store.js'
 import { hiddenNote, inChannel, nameLegend, type Names } from '../chat/slack/directory-text.js'
 import { queueStampedPost } from '../dispatch/outbound.js'
-import { findActiveSession } from '../sessions/store.js'
+import { findActiveSession, isSharedThread } from '../sessions/store.js'
 import { MARKDOWN_BLOCK_MAX_CHARS } from '../chat/slack/adapter.js'
 import { composeThreadRef } from '../chat/slack/events.js'
 import { scrubSecrets } from '../secrets/scrubber.js'
@@ -96,6 +96,9 @@ export type LiveWaitParams = LiveClaimParams & { readonly timeoutSeconds?: numbe
  */
 export async function runLiveWait(params: LiveWaitParams): Promise<string> {
   const sessionId = await resolveSessionId(params)
+  if (await isSharedThread(params.pool, params.workspaceId, 'slack', composeThreadRef(params.channel, params.thread))) {
+    return 'replies in this shared thread are pushed into its own chat, so there is nothing to wait for here. Nothing was claimed.'
+  }
   const timeoutMs = (params.timeoutSeconds ?? DEFAULT_WAIT_SECONDS) * 1000
   const message = await waitForMessage(params.pool, sessionId, timeoutMs)
 
@@ -181,7 +184,8 @@ export async function resolveDrainWorkspace(
       WHERE lcm.claimed_at IS NULL
         AND s.state = 'active'
         AND (s.live_control_claimed_at IS NOT NULL OR s.engine_cwd IS NOT NULL)
-        AND s.engine_kind <> 'codex'`,
+        AND s.engine_kind <> 'codex'
+        AND NOT s.shared`,
   )
 
   if (rows.length === 0) return { outcome: 'nothing_waiting' }

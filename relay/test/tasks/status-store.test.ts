@@ -7,11 +7,14 @@ import { enqueueLiveControlMessage } from '../../src/live/control.js'
 import { dropFolderQuestions, guessStatus, hideThread, recordFolderQuestion, reportStatus } from '../../src/tasks/status-store.js'
 import { getTestDatabaseUrl } from '../support/database.js'
 import { consumeInput, ownedTask } from './support.js'
+import { useTestRelayHome } from '../support/relay-home.js'
 
 describe('thread status', () => {
   let pool: Pool
+  let restoreHome: () => void
 
   beforeAll(async () => {
+    restoreHome = useTestRelayHome()
     const databaseUrl = await getTestDatabaseUrl()
     if (!new URL(databaseUrl).pathname.endsWith('_test')) throw new Error('refusing a non-test database')
     pool = createPool(databaseUrl)
@@ -19,6 +22,7 @@ describe('thread status', () => {
   })
 
   afterAll(async () => {
+    restoreHome()
     await closePool(pool)
   })
 

@@ -12,13 +12,16 @@ import { reportStatus } from '../../src/tasks/status-store.js'
 import { taskKey } from '../../src/tasks/task-key.js'
 import { getTestDatabaseUrl } from '../support/database.js'
 import { consumeInput, ownedTask } from '../tasks/support.js'
+import { useTestRelayHome } from '../support/relay-home.js'
 
 const quiet = { superseded_by: null, hidden: false, approval: false, worker_pgid: null, worker_host: null, pending: 0, wakes_later: false, state: 'working' }
 
 describe('relay tasks', () => {
   let pool: Pool
+  let restoreHome: () => void
 
   beforeAll(async () => {
+    restoreHome = useTestRelayHome()
     const databaseUrl = await getTestDatabaseUrl()
     if (!new URL(databaseUrl).pathname.endsWith('_test')) throw new Error('refusing a non-test database')
     pool = createPool(databaseUrl)
@@ -26,6 +29,7 @@ describe('relay tasks', () => {
   })
 
   afterAll(async () => {
+    restoreHome()
     await closePool(pool)
   })
 

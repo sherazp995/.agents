@@ -16,7 +16,7 @@ const FROM_SESSION = `s.workspace_id, s.adapter, s.thread_ref, COALESCE(s.guest_
 
 /** True when no newer message of session `s` still waits, for its task or for an open chat. */
 const NOTHING_WAITS = `NOT EXISTS (SELECT 1 FROM autonomous_tasks t WHERE t.session_id = s.id AND jsonb_array_length(t.pending_events) > 0)
-  AND NOT EXISTS (SELECT 1 FROM live_control_messages m WHERE m.session_id = s.id AND m.claimed_at IS NULL)`
+  AND (s.shared OR NOT EXISTS (SELECT 1 FROM live_control_messages m WHERE m.session_id = s.id AND m.claimed_at IS NULL))`
 
 /** A new message reached the session: whatever the thread reported is out of date. */
 export async function noteNewInput(db: Db, sessionId: string, text: string): Promise<void> {

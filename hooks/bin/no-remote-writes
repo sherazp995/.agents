@@ -17,7 +17,8 @@ substitutions and `bash -c` or `eval` strings:
   push, yank and owner; cargo publish, yank and owner; twine upload; poetry and uv publish; docker
   and podman push;
 - ssh and sftp, and scp or rsync to a remote destination;
-- relay, except `relay notify` and `relay live say` to the run's own Slack thread (the run's report).
+- relay, except `relay notify` to its user (no --to, --channel or --ask) and `relay live say` to the run's
+  own Slack thread (the run's report).
 Also blocked: MCP tools of services that post as the user (Slack, GitHub, Linear and the like), the
 user's own browser (playwright-extension, claude-in-chrome), and Artifact publishing.
 
@@ -236,6 +237,8 @@ def check_relay(args):
     if not args or args[0] in ('-h', '--help', 'help', '--version', '-V') or '--help' in args:
         return None
     if args[0] == 'notify':
+        if any(arg.split('=', 1)[0] in ('--to', '--channel', '--ask') for arg in args[1:]):
+            return 'an autonomous run reports to its own user only: `relay notify` without --to, --channel or --ask'
         return None
     if args[:2] == ['live', 'say']:
         slack = slack_thread()

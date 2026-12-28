@@ -56,5 +56,6 @@ describe('principalIsOwner, platformUserIsOwner and memberRefusal', () => {
     expect(await memberRefusal(pool, workspaceId, 'prn_member', thread('prn_member', 'autonomous'))).toBeUndefined()
     expect(await memberRefusal(pool, workspaceId, 'prn_member', thread('prn_owner', 'autonomous'))).toBe(NOT_YOUR_THREAD_REPLY)
     expect(await memberRefusal(pool, workspaceId, 'prn_member', thread('prn_member', 'direct'))).toBe(OWNER_ONLY_REPLY)
+    expect(await memberRefusal(pool, workspaceId, 'prn_member', { ...thread('prn_owner', 'governed'), shared: true })).toBeUndefined()
   })
 })

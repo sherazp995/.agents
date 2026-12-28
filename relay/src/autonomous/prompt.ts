@@ -96,6 +96,10 @@ function renderEvent(event: TaskEvent, all: Names | undefined): string {
   // A Slack name is untrusted text too, so a named sender goes inside the block with the message.
   const said = from === event.principalId ? `from ${from} at ${event.receivedAt}: ${renderForModel(wrapUntrusted(withNames(event.text, names)))}` : `at ${event.receivedAt}: ${renderForModel(wrapUntrusted(`from ${from}: ${withNames(event.text, names)}`))}`
   const lines = [`- ${said}`, `  say: ${buildReplyCommand(event.ref)}`]
+  // Outside the quoted block: relay wrote these from its own record of the shared thread.
+  if (event.standing !== undefined) lines.push(`  standing: ${event.standing}`)
+  // Each is relay's own envelope too: its standing line, then the sender's words quoted.
+  for (const reply of event.earlier ?? []) lines.push(`  also waiting in this thread: ${reply.replaceAll('\n', '\n    ')}`)
   if (event.ref.message !== undefined) {
     const thread = event.ref.thread ?? event.ref.message
     lines.push(`  react: relay live react --channel ${event.ref.channel} --thread ${thread} --message ${event.ref.message} --name <emoji>`)

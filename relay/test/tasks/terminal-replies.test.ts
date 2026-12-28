@@ -12,13 +12,16 @@ import { commandRefusal, deliverTerminalReplies, refuseTerminalReplies, type Ter
 import { reportStatus } from '../../src/tasks/status-store.js'
 import { getTestDatabaseUrl } from '../support/database.js'
 import { consumeInput, ownedTask } from './support.js'
+import { useTestRelayHome } from '../support/relay-home.js'
 
 const HERE = { host: null, isDefault: true }
 
 describe('terminal answers', () => {
   let pool: Pool
+  let restoreHome: () => void
 
   beforeAll(async () => {
+    restoreHome = useTestRelayHome()
     const databaseUrl = await getTestDatabaseUrl()
     if (!new URL(databaseUrl).pathname.endsWith('_test')) throw new Error('refusing a non-test database')
     pool = createPool(databaseUrl)
@@ -26,6 +29,7 @@ describe('terminal answers', () => {
   })
 
   afterAll(async () => {
+    restoreHome()
     await closePool(pool)
   })
 

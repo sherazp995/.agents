@@ -19,6 +19,13 @@ import { missingFolderText, placeTaskTurn, repositoryFallbackText } from '../../
 import type { FailoverGate } from '../../src/failover/types.js'
 import type { TurnOutcome } from '../../src/autonomous/worker.js'
 import { getTestDatabaseUrl } from '../support/database.js'
+import { useTestRelayHome } from '../support/relay-home.js'
+import { wrapUntrusted } from '../../src/agent/untrusted.js'
+import { routeAutonomousEvent, type RouterDeps } from '../../src/autonomous/router.js'
+import type { ChatEvent } from '../../src/chat/contract.js'
+import { waitingMessages } from '../../src/live/control.js'
+import { deliverSharedReply } from '../../src/live/shared-thread.js'
+import { attachSessionToEngineChat, findActiveSession, findOrCreateSession, shareSession } from '../../src/sessions/store.js'
 
 function outcome(value: TurnOutcome): TurnResult {
   return { kind: 'outcome', outcome: value, accountKey: 'claude', runId: randomUUID(), notes: [] }
@@ -28,8 +35,10 @@ const reply = (text = 'reply text'): TurnResult => outcome({ kind: 'reply', text
 
 describe('autonomous scheduler', () => {
   let pool: Pool
+  let restoreHome: () => void
 
   beforeAll(async () => {
+    restoreHome = useTestRelayHome()
     const databaseUrl = await getTestDatabaseUrl()
     if (!new URL(databaseUrl).pathname.endsWith('_test')) throw new Error('refusing a non-test database')
     pool = createPool(databaseUrl)
@@ -37,6 +46,7 @@ describe('autonomous scheduler', () => {
   })
 
   afterAll(async () => {
+    restoreHome()
     await closePool(pool)
   })
 
@@ -377,6 +387,58 @@ describe('autonomous scheduler', () => {
     await scheduler(workspaceId, h).tick()
 
     expect(delivered[0]).toContain('call that person Hassan')
+  })
+
+  it('keeps standing through a takeover and a reopened chat, hands a waiting reply over once, and starts no second turn', async () => {
+    const workspaceId = await resolveWorkspaceId(pool, 'slack', `T_${randomUUID()}`)
+    const person = (name: string) => provisionPrincipal(pool, workspaceId, 'slack', `U${randomUUID().slice(0, 8)}`, name, ['member'])
+    const [owner, decider, other] = [await person('Dana'), await person('Sam'), await person('Alex')]
+    const threadRef = `C1:${randomUUID()}`
+    const session = async () => (await findActiveSession(pool, { workspaceId, adapter: 'slack', threadRef }))!
+    const { id } = await findOrCreateSession(pool, { workspaceId, principalId: owner, adapter: 'slack', threadRef })
+    await attachSessionToEngineChat(pool, id, randomUUID(), '/p')
+    await shareSession(pool, id, decider)
+
+    const router: RouterDeps = { pool, outbox: { enqueue: async () => 'queued' }, chatFolder: () => '/p', reminderFolder: () => undefined, wake: () => undefined, log: createLogger('fatal') }
+    let open = false
+    const inThread = async (principalId: string, text: string): Promise<void> => {
+      const message = `${Date.now()}.${Math.floor(Math.random() * 1_000_000)}`
+      const event: ChatEvent & { principalId: string } = {
+        kind: 'thread_reply', adapter: 'slack', workspaceId, platformTeamId: 'T', principalId,
+        ref: { channel: 'C1', thread: '1.1', message }, text: wrapUntrusted(text), files: [], raw: wrapUntrusted({}),
+        receivedAt: new Date().toISOString(), mentionsBot: false, platformEventId: `C1:${message}`,
+      }
+      await deliverSharedReply(
+        {
+          pool,
+          log: createLogger('fatal'),
+          autonomous: { route: (routed, thread, options) => routeAutonomousEvent(router, routed, thread, options) },
+          courier: async () => ({ outcome: 'not_delivered', reason: 'unused' }),
+          openName: async () => (open ? 'chat-1' : null),
+        },
+        event,
+        await session(),
+        { threadRef, replyRef: { channel: 'C1', thread: '1.1' } },
+      )
+    }
+    const h = harness([async () => reply('Picked B.')])
+    const delivered: string[] = []
+    h.effects.deliverToOpenChat = async (_task, text) => open && delivered.push(text) > 0
+
+    await inThread(decider, 'B')
+    await scheduler(workspaceId, h).tick()
+    expect(h.turns).toHaveLength(1)
+
+    await inThread(other, 'fyi')
+    open = true
+    await inThread(owner, 'go on')
+    await scheduler(workspaceId, h).tick()
+
+    expect(h.turns).toHaveLength(1)
+    expect(delivered).toHaveLength(1)
+    expect(delivered[0]).toContain('standing: From Dana')
+    expect(delivered[0]!.split('also waiting in this thread:')).toHaveLength(2)
+    expect(await waitingMessages(pool, id)).toEqual([])
   })
 
   it("never sends a reminder's read-only task to an open terminal chat: its own limited worker answers", async () => {

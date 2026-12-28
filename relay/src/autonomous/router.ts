@@ -98,6 +98,8 @@ export async function routeAutonomousEvent(
       fileIds: event.files.map((file) => file.id),
       receivedAt: event.receivedAt,
       ...(reminder ? { origin: 'reminder' as const } : {}),
+      ...(event.standing !== undefined ? { standing: event.standing } : {}),
+      ...(event.earlier !== undefined && event.earlier.length > 0 ? { earlier: [...event.earlier] } : {}),
     },
     replyRef: thread.replyRef,
     files: pendingFiles(event.files),

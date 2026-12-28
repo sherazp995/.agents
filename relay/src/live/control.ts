@@ -262,6 +262,7 @@ export async function claimAllWorkspaceMessages(
              AND (s.live_control_claimed_at IS NOT NULL OR s.engine_cwd IS NOT NULL)
              -- A Codex chat gets its messages through codex queue; a Claude session must never drain them.
              AND s.engine_kind <> 'codex'
+             AND NOT s.shared
            ORDER BY lcm.created_at
            FOR UPDATE OF lcm SKIP LOCKED
        ) AS old
@@ -347,6 +348,15 @@ export async function enqueueLiveControlMessage(
   }
 }
 
+/** Every message still waiting for one session, oldest first, left unclaimed until it is delivered. */
+export async function waitingMessages(pool: Pool, sessionId: string): Promise<readonly { id: string; body: string }[]> {
+  const { rows } = await pool.query<{ id: string; body: string }>(
+    'SELECT id, body FROM live_control_messages WHERE session_id = $1 AND claimed_at IS NULL ORDER BY created_at',
+    [sessionId],
+  )
+  return rows
+}
+
 /**
  * Takes the oldest unclaimed message for `sessionId`, or null if there is
  * none. A single UPDATE ... RETURNING with SKIP LOCKED, so two consumers
@@ -383,6 +393,8 @@ export async function claimNextMessage(
            WHERE session_id = $1
              AND claimed_at IS NULL
              AND ($2::uuid IS NULL OR workspace_id = $2)
+             -- A shared thread's replies go only to its own chat (src/live/shared-thread.ts).
+             AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.id = session_id AND s.shared)
            ORDER BY created_at
            FOR UPDATE SKIP LOCKED
            LIMIT 1

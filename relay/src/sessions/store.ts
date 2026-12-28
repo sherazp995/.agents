@@ -68,6 +68,10 @@ export type Session = {
   engineKind: EngineKind
   /** The guest laptop for a guest turn's session (README, "Failover"); null for the thread's own session. */
   guestHost: string | null
+  /** Opened by `relay notify` to another person or a channel (0037_shared_threads.sql): everyone added to Relay may reply. */
+  shared: boolean
+  /** The person the message asked to decide in a shared thread; null when only the owner decides. */
+  deciderPrincipalId: string | null
 }
 
 export type EngineKind = 'claude' | 'codex'
@@ -96,6 +100,8 @@ export type SessionRow = {
   courier_target?: string | null
   engine_kind?: string
   guest_host?: string | null
+  shared?: boolean
+  decider_principal_id?: string | null
 }
 
 export function toSession(row: SessionRow): Session {
@@ -113,6 +119,8 @@ export function toSession(row: SessionRow): Session {
     mode: toSessionMode(row.mode),
     courierTarget: row.courier_target ?? null,
     engineKind: row.engine_kind === 'codex' ? 'codex' : 'claude',
+    shared: row.shared === true,
+    deciderPrincipalId: row.decider_principal_id ?? null,
     guestHost: row.guest_host ?? null,
   }
 }
@@ -361,6 +369,19 @@ export async function attachSessionToEngineChat(
   if (row === undefined) throw new Error(`attachSessionToEngineChat: no session found with id "${sessionId}"`)
   if (engineKind === 'codex' && row.mode !== 'governed') throw new TakenOverSessionError()
   throw new ReadOnlySessionError()
+}
+
+/** Opens the thread to everyone added to Relay, with `deciderPrincipalId` the person asked to decide. */
+export async function shareSession(pool: Pool, sessionId: string, deciderPrincipalId: string | null): Promise<void> {
+  await pool.query('UPDATE sessions SET shared = true, decider_principal_id = $2 WHERE id = $1', [sessionId, deciderPrincipalId])
+}
+
+export async function isSharedThread(db: Pool | PoolClient, workspaceId: string, adapter: string, threadRef: string): Promise<boolean> {
+  const { rows } = await db.query(
+    `SELECT 1 FROM sessions WHERE workspace_id = $1 AND adapter = $2 AND thread_ref = $3 AND state = 'active' AND shared`,
+    [workspaceId, adapter, threadRef],
+  )
+  return rows.length > 0
 }
 
 /** Relay's own loop took the thread over before the Codex chat could be linked to it. */

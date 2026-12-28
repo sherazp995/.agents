@@ -18,7 +18,7 @@ export async function runLiveWho(params: { pool: Pool; workspaceId: string; chan
     return fromSlack(channels.map((channel) => `${channelLabel(names, channel.id)} (${channel.members.length} members)`))
   }
 
-  const matches = matching(channels, params.channel)
+  const matches = matchingChannels(channels, params.channel)
   const [channel] = matches
   if (channel === undefined) return `Relay is in no channel called ${params.channel}. Run \`relay live who\` for the list.`
   if (matches.length > 1) return `More than one channel matches ${params.channel}; use an id:\n${fromSlack(matches.map((match) => channelLabel(names, match.id)))}`
@@ -41,7 +41,7 @@ function fromSlack(lines: readonly string[]): string {
 }
 
 /** By id, `<#id>` or name, with or without the leading "#". */
-function matching(channels: readonly Channel[], wanted: string): Channel[] {
+export function matchingChannels(channels: readonly Channel[], wanted: string): Channel[] {
   const key = /^<#([A-Z0-9]+)/.exec(wanted)?.[1] ?? wanted.replace(/^#/, '')
   const byId = channels.filter((channel) => channel.id === key)
   return byId.length > 0 ? byId : channels.filter((channel) => channel.name.toLowerCase() === key.toLowerCase())

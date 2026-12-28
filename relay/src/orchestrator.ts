@@ -67,7 +67,8 @@ import { scrubSecrets } from './secrets/scrubber.js'
 import type { RelayConfig } from './config/schema.js'
 import { resolveApproval, type ResolveApprovalResult } from './approvals/store.js'
 import { sessionRunContext } from './sessions/context.js'
-import { findActiveSession, findOrCreateSession, setSessionEngineSessionId } from './sessions/store.js'
+import { findActiveSession, findOrCreateSession, setSessionEngineSessionId, type Session } from './sessions/store.js'
+import { deliverSharedReply } from './live/shared-thread.js'
 import { continueDirectSession } from './live/direct-router.js'
 import { startDirectThread } from './live/direct-thread.js'
 import { findOpenSessionName, openElsewhere } from './live/open-session.js'
@@ -834,6 +835,8 @@ export type OrchestratorDeps = {
   readonly track?: (work: Promise<void>) => void
   /** Finds an open `relay codex` chat by its id (src/live/open-codex.ts); injected for tests. */
   readonly codexChat?: CodexChatLookup
+  /** The open Claude chat running a session, for shared threads; injected for tests. */
+  readonly openChatName?: (chatId: string) => Promise<string | null>
   /** How a reply is queued into an open Codex chat: the binary, the sessions folder, and test seams. */
   readonly codexDelivery?: Pick<CodexQueueDeps, 'bin' | 'sessionsRoot'> & Partial<Pick<CodexQueueDeps, 'queue' | 'pollMs' | 'turnWaitMs'>>
   /** How long a failed hand-over to Relay's own loop waits before it is tried again. */
@@ -929,7 +932,9 @@ export async function handleChatEvent(deps: OrchestratorDeps, event: ChatEvent):
   // a run is ever created. No amount of retrying this branch can produce a
   // run row, the same "fail closed before persistence" shape PRE-2's own
   // branch above uses.
-  if (event.origin !== 'reminder' && isStopInstruction(event.text)) {
+  // In a shared thread, anything anyone but the owner writes is a message for the chat, never a command.
+  const teammate = existing?.shared === true && existing.principalId !== principalId
+  if (event.origin !== 'reminder' && !teammate && isStopInstruction(event.text)) {
     // The owner's shell lines in this thread die first; agent work sharing the thread is stopped below as usual.
     const stoppedShell = deps.shell?.stop(threadRef, principalId) === true
     if (stoppedShell && existing === null) return
@@ -941,7 +946,7 @@ export async function handleChatEvent(deps: OrchestratorDeps, event: ChatEvent):
     await handleStopInstruction(deps, event, threadRef, replyRef, { quietWhenNothing: stoppedShell })
     return
   }
-  if (event.origin !== 'reminder' && isEndInstruction(event.text)) {
+  if (event.origin !== 'reminder' && !teammate && isEndInstruction(event.text)) {
     await handleEndInstruction(deps, event, threadRef, replyRef)
     return
   }
@@ -986,6 +991,24 @@ export async function handleChatEvent(deps: OrchestratorDeps, event: ChatEvent):
     return
   }
 
+  const toSharedChat = (session: Session): Promise<void> =>
+    deliverSharedReply(
+      {
+        pool,
+        log,
+        autonomous: deps.autonomous,
+        courier: (request) => deliverViaCourier(request, { log, ...(deps.courierAccounts ? { accounts: deps.courierAccounts } : {}) }),
+        openName: deps.openChatName,
+        track: deps.track,
+        host: deps.failoverHost,
+        post: (text) => dispatcher.perform({ kind: 'post', ref: replyRef, text }),
+      },
+      { ...event, principalId },
+      session,
+      { threadRef, replyRef },
+    )
+  if (existing !== null && teammate) return toSharedChat(existing)
+
   // After the reminder branch on purpose: a reminder acts as the owner without the owner typing it, so it never runs shell lines.
   if (deps.shell) {
     const routed = await routeShellEvent(
@@ -1018,6 +1041,8 @@ export async function handleChatEvent(deps: OrchestratorDeps, event: ChatEvent):
     if (gate.kind === 'handled') return
     channelCwd = gate.chatCwd
   }
+
+  if (existing?.shared === true) return toSharedChat(existing)
 
   // A thread attached to a Claude chat ("sessions" Attach, `relay notify`)
   // belongs to that chat while it is open: its messages park for it below.

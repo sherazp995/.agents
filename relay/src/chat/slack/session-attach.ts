@@ -304,6 +304,8 @@ export function createRealAttachThreadToSession(
   return async ({ threadRef, principalId, engineSessionId, engineCwd }) => {
     if (principalId === null) return undefined
     const session = await findOrCreateSession(pool, { workspaceId, principalId, adapter: 'slack', threadRef })
+    // Only its owner moves a shared thread to another chat: the others who reply there are teammates.
+    if (session.shared && session.principalId !== principalId) return undefined
     await attachSessionToEngineChat(pool, session.id, engineSessionId, engineCwd, engineHost)
     return { relaySessionId: session.id }
   }

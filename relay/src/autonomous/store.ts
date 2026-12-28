@@ -39,6 +39,10 @@ export type TaskEvent = {
   receivedAt: string
   /** Set when a Slackbot reminder sent it; its principal is then the owner the channel's config names. */
   origin?: 'reminder'
+  /** A shared thread's reply: the line saying who sent it and whether they decide (src/live/shared-thread.ts). */
+  standing?: string
+  /** Replies that were waiting in that thread when this one arrived. */
+  earlier?: string[]
 }
 
 export type TaskFile = {

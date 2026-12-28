@@ -103,6 +103,10 @@ export type ChatEvent = {
   origin?: 'reminder'
   /** A guest turn (README, "Failover"): this laptop was named in a thread another laptop owns. */
   guestHost?: string
+  /** Set only by relay itself on a shared thread's reply (src/live/shared-thread.ts): who sent it and whether they decide. */
+  standing?: string
+  /** Replies to the same shared thread that were waiting, oldest first, each with its own standing line. */
+  earlier?: readonly string[]
 }
 
 /**

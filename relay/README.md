@@ -578,9 +578,44 @@ counts as owner. Re-running the command keeps the role a person already has.
 | | Owner | Member |
 |---|---|---|
 | Start work by mentioning or DMing Relay | yes | yes |
-| Reply in, or Stop, a thread | any thread | only threads they started |
+| Reply in, or Stop, a thread | any thread | only threads they started, and shared threads (below) |
 | Approve a push or a GitHub write | yes | no (policy.yaml `approvals` decides per risk tier) |
 | "direct", a live chat thread, "sessions", Attach | yes | no |
+
+### Messaging someone from a chat
+
+`relay notify`, run from a Claude Code chat, opens a Slack thread linked to
+that chat:
+
+```bash
+relay notify "Specs pass, one commit, not pushed."        # a DM to you (launcher.dm_to)
+relay notify --to Sam --ask Sam "Option A or B?"          # a DM to one person, who decides
+relay notify --channel releases --ask Alex "Ship today?"  # a channel post; Alex decides
+```
+
+A person or channel is named by name or Slack id; a first name works when only
+one person added to Relay has it. The person must be added to
+Relay, Relay must be in the channel, and whoever `--ask` names must be there.
+
+A thread to anyone but you is a **shared thread**. Everyone you added may
+reply in it, members too, and nothing they write is a command (`stop`, `end`,
+`!`), apart from the single word `sessions`, which Relay still answers itself. Each reply reaches the chat marked with who sent it:
+
+- yours, and the person named with `--ask`, are instructions; they are
+  followed even beyond the question you asked;
+- everyone else's are information, unless the person asked hands the decision
+  to them;
+- you always overrule.
+
+While the chat is closed, a reply from you or the person asked makes Relay
+carry that chat on as the thread's task, with no sandbox: pushes and GitHub
+writes still wait for an owner's approval, and everything else runs. Other
+replies wait and go with the next one. With autonomous mode off, all of them
+wait. Open the chat again and new replies go into it.
+
+Whoever you name can therefore have the chat delete or change anything it
+can, including things that cannot be undone. Name people you would give your
+keyboard to.
 
 Relay has no slash commands, because Slack gives each command name to one
 app per workspace and a second Relay would take the first one's. Two words

@@ -12,6 +12,8 @@ import { InboundRouter, namedLaptop, offlineText, queuedText, routeNoteOf, witho
 import { resolveWorkspaceId } from '../../src/tenancy/workspaces.js'
 import { createLogger } from '../../src/obs/logger.js'
 import { getTestDatabaseUrl } from '../support/database.js'
+import { provisionPrincipal } from '../../src/tenancy/principals.js'
+import { findOrCreateSession, shareSession } from '../../src/sessions/store.js'
 
 const BUILD = newestMigrationName('src/db/migrations')
 const BOT = 'UBOT'
@@ -313,6 +315,25 @@ describe('failover routing', () => {
     await receive(z, mention('plain follow-up', { type: 'message', thread_ts: '300.1' }))
     await h.router.drain()
     expect(h.handled.map(eventText)).toEqual(['plain follow-up'])
+  })
+
+  it('keeps a shared thread on its own laptop when a teammate names the other one, online or offline', async () => {
+    const h = laptop(hassan)
+    const z = laptop(zubair)
+    const principalId = await provisionPrincipal(pool, workspaceId, 'slack', `U_${randomUUID()}`, 'Owner', ['owner'])
+    const { id } = await findOrCreateSession(pool, { workspaceId, principalId, adapter: 'slack', threadRef: 'C1:350.1' })
+    await shareSession(pool, id, null)
+    await recordThreadOwner(pool, workspaceId, 'slack', 'C1:350.1', hassan)
+
+    await receive(h, mention(`<@${BOT}> ${zubair} hi`, { ts: '350.2', thread_ts: '350.1' }))
+    await pool.query("UPDATE failover_hosts SET last_seen_at = now() - interval '2 minutes' WHERE name = $1", [zubair])
+    await receive(h, mention(`<@${BOT}> ${zubair} again`, { ts: '350.3', thread_ts: '350.1' }))
+    await z.router.drain()
+
+    expect(h.handled.map(eventText)).toEqual([`<@${BOT}> ${zubair} hi`, `<@${BOT}> ${zubair} again`])
+    expect(h.handled.map((body) => routeNoteOf(body)?.guestHost)).toEqual([undefined, undefined])
+    expect(z.handled).toHaveLength(0)
+    expect(h.posts).toEqual([])
   })
 
   it('runs a mention and its plain message copy once when each lands on a different laptop', async () => {
