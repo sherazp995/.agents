@@ -166,10 +166,11 @@ class SyncTests(AccountCase):
         projects.symlink_to(self.home / '.claude/projects')  # how older setups wrote it
         (self.home / '.work/skills').unlink()
 
-        result = install(self.hub, self.home)
+        # --running-ok: the history move must not depend on what happens to be open on this machine.
+        result = install(self.hub, self.home, '--running-ok')
 
         self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertEqual(os.readlink(projects), '../.claude/projects')
+        self.assertEqual(os.readlink(projects), '../.agents/history/claude/projects')
         self.assertEqual(os.readlink(self.home / '.work/skills'), '../.claude/skills')
         load(self.hub / 'check.py', 'agents_check').check_clients(self.home, self.hub)
 

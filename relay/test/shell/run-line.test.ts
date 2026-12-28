@@ -5,9 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { runLine } from '../../src/shell/run-line.js'
 import type { RunLineOptions } from '../../src/shell/types.js'
-
-// A real login zsh, as Relay runs it on the owner's Mac.
-const SHELL = '/bin/zsh'
+import { LOGIN_SHELL, SYNTAX_ERROR_CODE } from '../support/login-shell.js'
 
 let folder: string
 
@@ -20,7 +18,7 @@ afterEach(() => {
 })
 
 function run(command: string, extra: Partial<RunLineOptions> = {}) {
-  return runLine({ command, cwd: folder, shell: SHELL, env: process.env, timeoutMs: 10_000, ...extra })
+  return runLine({ command, cwd: folder, shell: LOGIN_SHELL, env: process.env, timeoutMs: 10_000, ...extra })
 }
 
 /** A sleep duration no other process on this machine is likely running, so ps can find exactly ours. */
@@ -53,7 +51,7 @@ describe('runLine', () => {
     ['cd /tmp; false', 1],
     ['cd /tmp; exit 3', 3],
     ['cd /tmp; exec true', 0],
-    ['if then', 1],
+    ['if then', SYNTAX_ERROR_CODE],
   ])('keeps the old folder when `%s` does not finish with exit 0 in the script', async (command, code) => {
     const result = await run(command)
 

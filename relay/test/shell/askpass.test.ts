@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { startAskpass } from '../../src/shell/askpass.js'
 import { runLine } from '../../src/shell/run-line.js'
 import type { AskpassHandle, PasswordAnswerer, PasswordRequest } from '../../src/shell/types.js'
+import { LOGIN_SHELL } from '../support/login-shell.js'
 
 // Stands in for /usr/bin/sudo: insists on -A, asks $SUDO_ASKPASS like sudo does, shows what it got, then runs the command.
 const FAKE_SUDO = `#!/bin/sh
@@ -46,7 +47,7 @@ async function start(answer: PasswordAnswerer): Promise<AskpassHandle> {
 }
 
 function runSudo(askpass: AskpassHandle, command: string) {
-  return runLine({ command, cwd: fakeSudoFolder, shell: '/bin/zsh', env: process.env, timeoutMs: 10_000, sudo: askpass.sudo })
+  return runLine({ command, cwd: fakeSudoFolder, shell: LOGIN_SHELL, env: process.env, timeoutMs: 10_000, sudo: askpass.sudo })
 }
 
 describe('startAskpass', () => {

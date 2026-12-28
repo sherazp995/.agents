@@ -135,6 +135,11 @@ export type LinuxLaunchRequest = {
   readonly command: string
   readonly args?: readonly string[]
   readonly cwd?: string
+  /**
+   * The command's TMPDIR, set again inside bwrap: Ubuntu's AppArmor profile
+   * for pasta starts its command with a scrubbed environment, which drops it.
+   */
+  readonly tmpdir?: string
   readonly bwrapPath?: string
   readonly pastaPath?: string
 }
@@ -171,6 +176,7 @@ export function buildLinuxLaunch(
     '--die-with-parent',
     '--cap-drop', 'ALL',
     '--seccomp', '9',
+    ...(request.tmpdir !== undefined ? ['--setenv', 'TMPDIR', request.tmpdir] : []),
     '--chdir', request.cwd ?? worktree,
     '--', request.command, ...(request.args ?? []),
   ]

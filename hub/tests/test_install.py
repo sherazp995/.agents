@@ -918,7 +918,7 @@ class HistoryTests(HubCase):
         with self.assertRaisesRegex(AssertionError, 'stopped halfway'):
             self.check.check_clients(self.home, self.hub)
 
-    def test_an_account_added_after_the_history_move_links_through_the_first_login(self):
+    def test_an_account_added_after_the_history_move_links_to_where_the_first_login_link_ends(self):
         self.claude_project()
         install(self.hub, self.home, '--running-ok')
         env = {**os.environ, 'AGENTS_HUB_HOME': str(self.home), 'SHELL': '/bin/zsh'}
@@ -927,8 +927,8 @@ class HistoryTests(HubCase):
         again = install(self.hub, self.home, '--running-ok')
 
         self.assertEqual(added.returncode, 0, added.stderr)
-        self.assertEqual(os.readlink(self.home / '.work/projects'), '../.claude/projects')
-        self.assertEqual(os.readlink(self.home / '.work/CLAUDE.md'), '../.claude/CLAUDE.md')
+        self.assertEqual(os.readlink(self.home / '.work/projects'), '../.agents/history/claude/projects')
+        self.assertEqual(os.readlink(self.home / '.work/CLAUDE.md'), '../.agents/AGENTS.md')
         self.assertEqual((self.home / '.work/projects/-p/s.jsonl').read_text(), '{"cwd": "/p"}\n')
         self.assertIn('Changed: 0', again.stdout)
 

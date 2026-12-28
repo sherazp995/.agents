@@ -502,8 +502,10 @@ test('a slow load that flashes white leaves no white frame, unless trimWaits is 
 });
 
 test('a page that turns blank and stays blank is evidence and is kept', { skip }, async () => {
+  // The blank page holds only a spinning dot, which still counts as blank. Linux Chromium does not reliably
+  // record a page that paints no content and never changes: the video can keep showing the page before it.
   const server = await listen((req, res) => res.end(req.url === '/blank'
-    ? '<!doctype html><body style="background:#fff">'
+    ? '<!doctype html><style>@keyframes spin{to{transform:rotate(1turn)}}</style><body style="background:#fff"><b style="display:inline-block;animation:spin 1s linear infinite">.</b>'
     : '<!doctype html><body style="margin:0;background:#111"><a href="/blank" style="display:block;width:200px;height:360px;background:#555">Save</a>'));
   const run = await record({
     ...scenario('White screen', null, null), pace: undefined,

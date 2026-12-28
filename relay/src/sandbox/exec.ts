@@ -115,7 +115,7 @@ function macLaunch(directory: string, spec: SandboxProfileSpec, request: Sandbox
 }
 
 /** Linux: the socket filter, written to the run's folder, and the pasta plus bwrap command line around the command. */
-function linuxLaunch(directory: string, spec: SandboxProfileSpec, request: SandboxRunRequest, deps: SandboxExecDependencies): Launch {
+function linuxLaunch(directory: string, spec: SandboxProfileSpec, request: SandboxRunRequest, tmpdir: string, deps: SandboxExecDependencies): Launch {
   const filter = (deps.linux?.unixSocketFilter ?? unixSocketFilter)(deps.linux?.arch)
   if (filter === undefined) throw new SandboxProfileError(`no socket filter exists for ${deps.linux?.arch ?? process.arch}, so the run cannot be confined (FR-SH-7).`)
   const filterPath = join(directory, 'filter.bpf')
@@ -127,6 +127,7 @@ function linuxLaunch(directory: string, spec: SandboxProfileSpec, request: Sandb
       spec,
       filterPath,
       command: request.command,
+      tmpdir,
       ...(request.args !== undefined ? { args: request.args } : {}),
       ...(request.cwd !== undefined ? { cwd: request.cwd } : {}),
       ...(linux.bwrapPath !== undefined ? { bwrapPath: linux.bwrapPath } : {}),
@@ -157,7 +158,7 @@ export async function runSandboxed(
   let rules: EffectiveSandboxRules
   const spec = { ...request.spec, temporaryDirectory: request.spec.temporaryDirectory ?? scratch }
   try {
-    launch = (deps.platform ?? process.platform) === 'linux' ? linuxLaunch(directory, spec, request, deps) : macLaunch(directory, spec, request, deps)
+    launch = (deps.platform ?? process.platform) === 'linux' ? linuxLaunch(directory, spec, request, scratch, deps) : macLaunch(directory, spec, request, deps)
     rules = describeSandboxRules(spec)
   } catch (error) {
     rmSync(directory, { recursive: true, force: true })

@@ -55,7 +55,10 @@ def plan(primary, folder, client):
         target = primary / entry
         if target.is_symlink():  # link straight to where the first login's link ends, not through it
             target = Path(os.path.normpath(target.parent / os.readlink(target)))
-        out.append((folder / entry, target, link_state(folder / entry, target)))
+        state = link_state(folder / entry, target)
+        if state == 'ok' and link_state(folder / entry, primary / entry) == 'full':
+            state = 'full'  # a full path through the first login's link: renaming that login would break it
+        out.append((folder / entry, target, state))
     return out
 
 

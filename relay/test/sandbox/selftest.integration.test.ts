@@ -123,6 +123,22 @@ describeIfSandboxed('the sandbox actually confines, on this machine', () => {
     }
   }, 30_000)
 
+  it.runIf(process.platform === 'linux')('keeps the scratch TMPDIR when pasta starts the run with it scrubbed, as under Ubuntu AppArmor', async () => {
+    const worktree = mkdtempSync(join(tmpdir(), 'relay-sb-scrub-'))
+    const pastaPath = join(worktree, 'pasta-without-tmpdir')
+    writeFileSync(pastaPath, '#!/bin/sh\nunset TMPDIR\nexec /usr/bin/pasta "$@"\n', { mode: 0o700 })
+    try {
+      const result = await runSandboxed(
+        { spec: { worktree }, command: '/bin/sh', args: ['-c', 'printf x > "$TMPDIR/ok.txt" && echo SCRATCH_OK'], timeoutMs: 20_000 },
+        { linux: { pastaPath } },
+      )
+
+      expect(result.outcome === 'ran' && result.stdout).toBe('SCRATCH_OK\n')
+    } finally {
+      rmSync(worktree, { recursive: true, force: true })
+    }
+  }, 30_000)
+
   it('DENIES direct network egress, which is what makes the proxy unbypassable', async () => {
     // FR-SH-6: "Opening a direct socket to bypass the proxy fails, because
     // the sandbox denies direct outbound networking."

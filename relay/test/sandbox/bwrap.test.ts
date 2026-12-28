@@ -63,6 +63,12 @@ describe('buildLinuxLaunch', () => {
     expect(noVarTmp).not.toContain('/var/tmp')
   })
 
+  it('sets the run TMPDIR inside bwrap, after anything outside it could have dropped it', () => {
+    const launch = buildLinuxLaunch({ spec: { worktree }, filterPath: '/f.bpf', command: '/bin/echo', tmpdir: '/run-scratch' }, { home })
+
+    expect(bwrapArgs(launch).join(' ')).toContain('--setenv TMPDIR /run-scratch')
+  })
+
   it('unshares every namespace bar the network pasta already made, and loads the filter', () => {
     const launch = launchFor({ worktree })
     const args = bwrapArgs(launch)
