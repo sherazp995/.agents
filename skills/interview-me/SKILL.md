@@ -1,51 +1,62 @@
 ---
 name: interview-me
-description: Find out what the user actually wants before any plan exists. By default the short form: restate the intent in six lines and get an explicit yes. Only when the intent is unclear (or the user asks) ask one question at a time, each with a guess attached, until you can predict their answers. Runs before a plan is written (doing-substantial-work step 2, plan mode, work-council, any "plan this" request). Also use when the user says "interview me", "grill me", "are we sure?" or "stress-test my thinking". Skipped for mechanical asks (rename, typo, file move), pure questions, or when the user's message already states all six intent lines.
+description: Find out what the user actually wants, and get their decisions, before any plan exists. By default it runs the short form, restating the intent in six lines to get an explicit yes. When the intent is unclear (or the user asks), grill them. Map the decisions as a tree and ask every one that is ready, in rounds, each with a recommended answer, until none are left. Runs before a plan is written (doing-substantial-work step 2, plan mode, work-council, any "plan this" request). Also use when the user says "interview me", "grill me", "are we sure?" or "stress-test my thinking". Skipped for mechanical asks (rename, typo, file move), pure questions, or when the user's message already states all six intent lines.
 ---
 
 # Interview me
 
 What people ask for and what they want differ. "A dashboard" may mean "a list". "Make it faster" has no number. The cheapest moment to find the gap is before the plan, so this runs first in every planning phase, as cheaply as the request allows.
 
+The interview method is adapted from `grilling`, the skill behind `grill-me`, in [mattpocock/skills](https://github.com/mattpocock/skills) (MIT, © 2026 Matt Pocock).
+
 ## When it runs
 
 - **Before a plan is written:** `doing-substantial-work` step 2, plan mode, `work-council`, `llm-council` questions about what to build, and any "plan this" request.
-- **Short form (the default):** read the code first, then go straight to the restate (step 4) and ask for a yes. The user's corrections refine it.
-- **Full interview (steps 1 to 3)** only when the intent is unclear (you could not fill a restate line with a confident guess, roughly below 80%) or the user asks ("interview me", "grill me").
-- **Skip it** for mechanical work (rename, typo, format, file move), pure information questions, or when the request already answers all six restate lines below. When you skip, say so in one line in the plan ("Intent was fully stated, no interview").
+- **Short form (the default):** read the code first, then go straight to the restate and ask for a yes. The user's corrections refine it.
+- **Full interview** only when the intent is unclear (you could not fill a restate line with a confident guess) or the user asks ("interview me", "grill me").
+- **Skip it** for mechanical work (rename, typo, format, file move), pure information questions, or when the request already answers all six restate lines. When you skip, say so in one line in the plan ("Intent was fully stated, no interview").
 - **Never** in non-interactive runs (CI, `/loop`, scheduled or autonomous runs, subagents). There, write the open questions into the report as blockers instead of guessing.
 
-## The process
+## The full interview
 
-### 1. Hypothesis with a confidence number
+Interview the user relentlessly until you reach a shared understanding. Map the subject as a **design tree**: every decision branches into the decisions that hang off it.
 
-Read the code and context first; never ask what you can find out yourself. Then write your best read in one sentence and an honest confidence:
+### Rounds
 
-```
-HYPOTHESIS: You want to know which experiments are running, and "dashboard" was the first word that came to mind.
-CONFIDENCE: ~30%, missing who it is for and what success looks like
-```
-
-Below about 70%, name what is missing on the same line.
-
-### 2. One question at a time, each with a guess
+The **frontier** is every decision whose prerequisites are already settled: the questions you can ask now without guessing at answers you have not heard yet. Ask the whole frontier in one round, number each question, give your recommended answer, then wait.
 
 ```
-Q: <one focused question>
-GUESS: <your answer for them, and why>
+❓ **Q1**: **<question title>**
+<question body, including the choices>
+
+➡️ <your recommended answer, and why>
+
+---
+
+❓ **Q2**: **<question title>**
+<question body>
+
+➡️ <your recommended answer, and why>
 ```
 
-Wait for the answer before the next question. Batches get skimmed, and the third question often depends on the first. A guess is faster to correct than an answer is to invent. Use AskUserQuestion when the answer is a choice between a few options, with your guess first and marked "(Recommended)".
+- Word each question so "yes" accepts your recommendation.
+- A question that depends on another one still open in this round belongs to a later round.
+- Each answer reshapes the tree. Recompute the frontier and ask the next round.
+- If the user asks for one question at a time, do that.
 
-Guard against a polite yes: now and then guess in a direction you expect them to push back on.
+### Facts and decisions
 
-### 3. Listen for "want" versus "should want"
+- **Facts are your job.** Read the code and context; never ask what you can find out yourself.
+- **Decisions are the user's.** Put each one to them and wait. Never answer one for them.
+- **Some questions cannot be settled by talking** (how a screen should look or feel). Offer a throwaway version to react to, then carry on.
+- **"I don't know" is a real answer.** Offer a throwaway version, or take your recommendation and list it as an assumption.
+- **Listen for "should want".** When an answer sounds like best practice ("scalable", "the standard way", "I should probably..."), ask: "If you didn't have to justify this to anyone, what would you want?"
 
-Watch for answers that sound like best practice ("scalable", "clean", "the standard way", "I should probably..."). Ask: "If you didn't have to justify this to anyone, what would you actually want?"
+The interview ends when the frontier is empty: every branch visited, nothing silently assumed. If the rounds keep widening instead of narrowing, say the scope is too big and offer to split it.
 
-### 4. Restate the intent
+## Restate the intent
 
-When you can predict their reaction to the next three questions you would ask, stop asking and write back, in their words:
+Write it back in their words:
 
 ```
 - Outcome:      <one line>
@@ -58,24 +69,12 @@ When you can predict their reaction to the next three questions you would ask, s
 Yes, no, or refine?
 ```
 
-"Out of scope" is never left out; half of all misalignment is about what is not being built.
+"Out of scope" is never left out; half of all misalignment is about what is not being built. After a full interview, list the decisions taken under the six lines, one line each.
 
-### 5. Get an explicit yes
+## Get an explicit yes
 
 These are not yes: "whatever you think" (offer two concrete options as a choice), "sounds good" (ask "anything you'd refine?"), "sure, let's go" or silence (ask whether something was missed). Fold each correction in and restate.
 
-### 6. Hand off
+## Hand off
 
-After the yes, the confirmed intent is the plan's `## Confirmed intent` section (`writing-plans` sets where it sits). In `doing-substantial-work`, write the plan from it and show it for approval as usual; copy the six lines into the plan file. Do not start building on the interview's yes alone: the plan still needs its own approval.
-
-If you have asked about six questions and still cannot predict their answers, stop and say so: "Something foundational is missing. Want to step back?"
-
-## Red flags
-
-- More than one question in a message.
-- A question with no guess attached.
-- A confidence below 70% with no reason.
-- Accepting "whatever you think" as the answer.
-- A plan or code before the restate got an explicit yes.
-- A restate without "Out of scope".
-- Three rounds without your confidence rising: you are asking the wrong questions.
+After the yes, the confirmed intent is the plan's `## Confirmed intent` section (`writing-plans` sets where it sits). Carry every decision from the interview into the plan. In `doing-substantial-work`, write the plan from it and show it for approval as usual. Do not start building on the interview's yes alone: the plan still needs its own approval.

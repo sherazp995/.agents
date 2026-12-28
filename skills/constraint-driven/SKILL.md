@@ -21,7 +21,7 @@ Read the stack, test runner, linters (`.rubocop.yml`, `eslint.config.*`, `biome.
 
 ### 2. Four questions, one at a time, each with a default
 
-Use the `interview-me` format (one question, a guess attached). "I don't know" takes the default.
+Ask one at a time, each with a guess attached. "I don't know" takes the default.
 
 1. **Which dimensions beyond the floor?** Coverage of changed lines, security scanning, performance budgets, accessibility, architecture boundaries. Default: coverage and security. Say the cost: performance and accessibility need a running URL.
 2. **Block or warn when a check fails mid-task?** Default: block on the floor, warn on the rest for two weeks.
