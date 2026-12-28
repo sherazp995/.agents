@@ -10,7 +10,7 @@ One lead agent owns the work, in this session, and checks it with commands rathe
 ## The steps
 
 1. **Context.** Read the project `CLAUDE.md`/`AGENTS.md`, the rule files it names, and `CONSTRAINTS.md` when the repo has one (`constraint-driven`). Search past chats only when the task looks like something tried before (`agents-hub search <topic>`). For a bug, load `debugging` and reproduce it before planning the fix.
-2. **Interview, then plan, then wait.** Run `interview-me` first (its short form by default: the six-line restate and an explicit yes; skip it in one line when the request already states all six). Then write the plan yourself, or with `rethink` when it hits the risk list or the user asks (see below), in the `writing-plans` format, to its plan file (below) before you show it: the `plan-guard` hook delivers `writing-plans` there, gives this step's checklist for each new plan file, and sends back missing sections or, once the status says `Waiting for`, missing steps (diagram, follow-ups). Show the user its In short, its decisions and the file's path, as that skill says. It covers:
+2. **Interview, then plan, then wait.** Run `interview-me` first (its short form by default: the six-line restate and an explicit yes; skip it in one line when the request already states all six). Then write the plan yourself, or with `rethink` when it hits the risk list or the user asks (see below), in the `writing-plans` format, to its plan file (below) before you show it: the `plan-guard` hook delivers `writing-plans` there, gives this step's checklist for each new plan file, and sends back missing sections or, once the status says `Waiting for`, missing steps (diagram, follow-ups). Show the user its In short and the file's path as that skill says, and ask its decisions as `interview-me` "Plan decisions" says. It covers:
    - the confirmed intent (the `interview-me` restate, or one line when it was skipped);
    - the files to change;
    - the check commands that prove it (the narrowest specs, rubocop or eslint on the changed files, a migration up and down);
@@ -58,4 +58,4 @@ Run these only when the user names them (or names the outcome, like "Claude and 
 - `work-council`: Claude and Codex as one team: one plan shaped by both, a split build, cross-review, joint sign-off.
 - `llm-council`: several independent opinions on a hard question.
 - `autonomous`: builds plans the user already approved, unattended, from the terminal or a Slack thread, then reviews, QAs and commits each one locally.
-- `dual-pr-review`, `cohabit_pr_review`, `branch-visual-qa`, `video-qa`.
+- `dual-pr-review`, a project's own review skill, `branch-visual-qa`, `video-qa`.

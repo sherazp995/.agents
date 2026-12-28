@@ -1,6 +1,6 @@
 # Waiting on agents and background work
 
-The one home for how a session or lead waits on work it started. Skills that wait link here instead of restating it: rethink, general-review, cohabit_pr_review, dual-pr-review, doing-substantial-work, llm-council and work-council.
+The one home for how a session or lead waits on work it started. Skills that wait link here instead of restating it: rethink, general-review, project review skills, dual-pr-review, doing-substantial-work, llm-council and work-council.
 
 ## The rule
 

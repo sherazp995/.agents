@@ -11,7 +11,7 @@ There are no per-language agents. Expertise lives in skills, which load only whe
 | Ruby/Rails code, ActiveRecord, migrations, service objects, ViewComponent, Hotwire/Turbo/Stimulus wiring, RSpec, gems, Rails upgrades | `rails-engineering` |
 | React/Next.js, Stimulus, TypeScript, CSS/Tailwind, accessibility, bundle and render performance, UI architecture | `frontend-engineering` |
 | Service boundaries, API contracts, jobs and queues, Postgres schema, indexes and query plans, caching, consistency, observability | `backend-engineering` |
-| Rust systems, unsafe, FFI, lifetimes, performance-critical Rust, compiler and runtime work (riven) | `rust-engineering` |
+| Rust systems, unsafe, FFI, lifetimes, performance-critical Rust, compiler and runtime work | `rust-engineering` |
 | CI/CD, infrastructure as code, containers, deploy strategies, secrets, monitoring, SLOs, incidents | `devops-sre` |
 | Writing or trimming tests | `writing-specs` |
 | Any planning phase (before a plan, plan mode, work-council), or "interview me"; it runs in the session, before any `Plan` agent | `interview-me` |

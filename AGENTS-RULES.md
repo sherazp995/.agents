@@ -22,7 +22,7 @@ Use `undefined` to respect browser locale, or the app's locale config.
 **Don't:** `new Date().toLocaleDateString('en-US')` | **Do:** `new Date().toLocaleDateString(undefined)`
 
 ### 61. Every UI or UX change goes through Hallmark
-Any change to what a user sees or does (layout, styling, components, copy on screen, flows) loads the `hallmark` skill by name, so it applies to existing pages too. Before handing back, run `/hallmark audit <changed paths>` and `node ~/.agents/skills/hallmark/scripts/sloplint.mjs <changed files>` (add `--render` when Chrome and puppeteer-core are available); fix every `FAIL`, and fix or waive every `REFLEX` with a reason. Use `/hallmark redesign` only when the user asks for a redesign. In a project with its own design principles (InSitu: `~/Documents/insitu/design/simon-design-principles.md`), those win where they conflict with Hallmark.
+Any change to what a user sees or does (layout, styling, components, copy on screen, flows) loads the `hallmark` skill by name, so it applies to existing pages too. Before handing back, run `/hallmark audit <changed paths>` and `node ~/.agents/skills/hallmark/scripts/sloplint.mjs <changed files>` (add `--render` when Chrome and puppeteer-core are available); fix every `FAIL`, and fix or waive every `REFLEX` with a reason. Use `/hallmark redesign` only when the user asks for a redesign. In a project with its own design principles (its profile in `~/.agents/skills/*/profiles/` or its own docs name them), those win where they conflict with Hallmark.
 
 **Don't:** Ship a restyled settings page after only a browser check | **Do:** Audit the changed files with Hallmark, fix its findings, then check in the browser.
 
@@ -111,7 +111,7 @@ Full integration runs happen once per phase in a dedicated task, not in every in
 
 Never put a multi-line script with quotes (Python or Ruby with triple quotes) in a Bash heredoc: the Bash safety hook refuses it as unparseable. The same goes for plain text with an apostrophe or quote appended through a heredoc (`cat >> file`). Use the Edit tool for text replacements and appends, or write the script with Write to a scratch folder (the host's scratchpad, else `${TMPDIR:-/tmp}`) and run the file.
 
-The Claude Code Bash tool runs zsh, which never word-splits a variable: `$FILES` holding a file list, or `$R` holding `mise exec --`, reaches the command as one word. Pass lists as a zsh array (`"${F[@]}"`), write the prefix out, or run the line with `bash -c '...'`.
+The Claude Code Bash tool runs zsh, which never word-splits a variable: `$FILES` holding a file list, or `$R` holding `mise exec --`, reaches the command as one word. Pass lists as a zsh array (`"${F[@]}"`), write the prefix out, or run the line with `bash -c '...'`. zsh also aborts the whole command on one glob that matches nothing: list files with `find` or `git ls-files`, and quote glob arguments such as `--include='*.rb'`.
 
 ### 44. Review every code change; the full protocol runs on request
 Every code change gets one end check before it is "done": `done-check` (doing-substantial-work step 7), or its checker prompt run once by hand where the hook is not installed. The Unified Review Protocol is the `general-review` skill, sections 1 to 6 of its SKILL.md (phases P0 to P6, verdict and report template); it runs when the user asks for a review or before a PR is opened.

@@ -17,7 +17,7 @@ Three levels, like a senior lead with a team:
 
 ## Host delegation
 
-The delegation rule and its exceptions live in ~/.agents/AGENTS.md "Keep the Chat Session Clean" (exception 4 covers this skill). Before launching agents in Codex, read [coordinator-owned review delegation](../workflow-runner/references/coordinator-reviews.md). Apply its prepare/test/finalize phases instead of asking a subagent to start reviewers in steps 6 to 8. The coordinator launches every sibling, including the cleanup agent, with available native tools. Preserve the Claude Agent path when nested delegation is permitted. The host's available tools and prohibition on nested agents take precedence over the generic three-level description above.
+The delegation rule and its exceptions live in ~/.agents/AGENTS.md "Keep the Chat Session Clean" (exception 4 covers this skill). Before launching agents in Codex, read [coordinator-owned review delegation](~/.agents/skills/workflow-runner/references/coordinator-reviews.md). Apply its prepare/test/finalize phases instead of asking a subagent to start reviewers in steps 6 to 8. The coordinator launches every sibling, including the cleanup agent, with available native tools. Preserve the Claude Agent path when nested delegation is permitted. The host's available tools and prohibition on nested agents take precedence over the generic three-level description above.
 
 ## Fixed rules
 - Never post to GitHub or Slack, never send DMs, never commit or push. Results go to the terminal only.
@@ -52,10 +52,10 @@ Before cleanup or any write, identify the **host running this skill**, not a rev
 
 ## Headless runs
 
-A headless session cannot count on another turn: if its turn ends while children run, the process may exit and take every background child with it, leaving the target lock held and no record written. (One probe saw `claude -p` wait for a background subagent; that is not a guarantee. Wait rules: [host-lifecycle.md](../workflow-runner/references/host-lifecycle.md).) The session is headless when `AGENT_REVIEW_HEADLESS=1` is set (check with `printenv AGENT_REVIEW_HEADLESS` in step 0), or when it knows it was started non-interactively (`claude -p`, `codex exec`).
+A headless session cannot count on another turn: if its turn ends while children run, the process may exit and take every background child with it, leaving the target lock held and no record written. (One probe saw `claude -p` wait for a background subagent; that is not a guarantee. Wait rules: [host-lifecycle.md](~/.agents/skills/workflow-runner/references/host-lifecycle.md).) The session is headless when `AGENT_REVIEW_HEADLESS=1` is set (check with `printenv AGENT_REVIEW_HEADLESS` in step 0), or when it knows it was started non-interactively (`claude -p`, `codex exec`).
 
 - In step 6, start the cleanup agent deferred from step 1, if its lock was acquired, together with every lead that needs to run. Use the host's available launch tools.
-- Do not end the turn until every child has returned or has been confirmed stopped. Wait inside the turn as [host-lifecycle.md](../workflow-runner/references/host-lifecycle.md) requires, with an explicit completion condition, deadline, and expiry action. Codex also follows the coordinator-owned delegation reference.
+- Do not end the turn until every child has returned or has been confirmed stopped. Wait inside the turn as [host-lifecycle.md](~/.agents/skills/workflow-runner/references/host-lifecycle.md) requires, with an explicit completion condition, deadline, and expiry action. Codex also follows the coordinator-owned delegation reference.
 - Skip step 7's waiting updates. Collect every child's result before running steps 8 to 11 in the same turn, then end with the full report and the "Status of all PRs" table.
 - If a child cannot finish, stop the owned work and report "did not finish" with the reason. Release only locks acquired by this run whose holder's exit is confirmed; retain and report any lock whose holder's exit is unconfirmed. Never end with "the review is running".
 

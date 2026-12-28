@@ -1,6 +1,6 @@
 ---
 name: rust-engineering
-description: Rust systems, compiler and FFI checklist. Use when building or reviewing Rust code - unsafe blocks, lifetimes and ownership, allocation and drop order, async panic safety, FFI and repr(C) layouts, ABI tables, performance-critical paths, or compiler and runtime work (parser, type checker, MIR lowering, codegen, drop elaboration, diagnostics). Includes the standing rules for the riven compiler project.
+description: Rust systems, compiler and FFI checklist. Use when building or reviewing Rust code - unsafe blocks, lifetimes and ownership, allocation and drop order, async panic safety, FFI and repr(C) layouts, ABI tables, performance-critical paths, or compiler and runtime work (parser, type checker, MIR lowering, codegen, drop elaboration, diagnostics). A repo's profile adds its own standing rules.
 ---
 
 # Rust engineering
@@ -47,10 +47,6 @@ The project's own `CLAUDE.md`/`AGENTS.md`, ADRs and memory win over this skill. 
 4. Narrow tests each step; the full workspace and end-to-end fixtures once per phase (rules 41-42).
 5. Report cross-layer impact with file:line: compiler, runtime, standard library, ABI table, error registry, changelog, fixtures.
 
-## The riven compiler project
+## Repo profile
 
-- Cap `rivenc` and any leak-prone process at 8 GiB RSS (macOS `ulimit -v` does not work; use a ps-polling wrapper).
-- Never push, never open PRs; local commits are fine. No `Co-Authored-By` trailers.
-- No `git reset --hard` to fix a regression (fix forward); no `git checkout <branch> -- file` to resolve conflicts (read both sides and edit).
-- No `#[ignore]`, no `riven_noop_passthrough`, no mocked HIR, no dead-code bypasses. Every new error code needs `docs/errors/<code>.md`.
-- Cache test output in `tmp/test-cache/` (rule 41).
+Before work in a repo, read its profile when one matches (`~/.agents/skills/*/profiles/`). Its standing rules apply on top of this skill, from the first command.

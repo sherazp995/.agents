@@ -28,7 +28,7 @@ The chat session resolves the target, base and SHAs, starts the review lane, and
 
 ## Run general-review as the review lane
 
-Run `~/.agents/skills/general-review/SKILL.md` in single mode on the same pinned snapshot, as its coordinator. When a profile in `general-review/profiles/` matches the repository's `origin`, general-review applies it, and this workflow also follows that profile's "Branch visual QA" section (default base, required manifest fields). Use PR batch mode instead when the user asks for findings proven with tests. Only the QA runner uses the browser; review agents never do.
+Run `~/.agents/skills/general-review/SKILL.md` in single mode on the same pinned snapshot, as its coordinator. When a profile in `~/.agents/skills/*/profiles/` matches the repository's `origin`, general-review applies it, and this workflow also follows that profile's "Branch visual QA" section (default base, required manifest fields). Use PR batch mode instead when the user asks for findings proven with tests. Only the QA runner uses the browser; review agents never do.
 
 The review lead's context limits apply to the review; they do not stop the QA runner from reading code it needs for browser scenarios. The rules below take precedence over conflicting standalone-review instructions about output, target resolution and ledger reuse.
 
@@ -45,7 +45,7 @@ Show separate browser and code-review outcomes, then a combined conclusion. A co
 
 Use separate local checkouts or snapshots and ports. Preserve the original working tree. Resolve missing dependencies, assets, local host routing and pending migrations within authorized local scope.
 
-A path behind staff or IdP sign-in (admin, super admin, impersonation) is not blocked in cohabit-web: start the version with cohabit-web's server-tunnel project skill (`.claude/skills/server-tunnel/` in that repo), which brings up the portal and IdP, and tear it down afterwards (see `cohabit-local-browser-testing`).
+A flow behind a staff or identity provider sign-in (admin, super admin, impersonation) is not blocked when the repo's profile (`~/.agents/skills/*/profiles/`, "Browser QA behind a sign-in") says how to start it: follow it, and tear down afterwards.
 
 Use isolated databases with identical deterministic fixture IDs when tests mutate data or schemas differ. A base running against the new schema can conceal the original bug. Avoid modifying shared records to manufacture a before state. Do not run real outbound mail, payments or background integrations during fixtures. Keep setup and reset scripts restricted to the QA databases and owned fixture records.
 
@@ -191,7 +191,7 @@ Example shape, replace all example content with observations:
   "base": {"ref": "origin/develop", "sha": "exact-base-sha"},
   "current": {"ref": "fix/example", "sha": "exact-final-sha"},
   "method": "Separate checkouts and cloned QA databases. Identical records, role and inputs. Captured on YYYY-MM-DD.",
-  "findings": ["New Business header overflows at 375px (pre-existing on develop); case header-375. Suggested fix: fixes/header-375.diff, trial worked."],
+  "findings": ["My loans header overflows at 375px (pre-existing on develop); case header-375. Suggested fix: fixes/header-375.diff, trial worked."],
   "checks": ["Focused request specs: 12 examples, 0 failures."],
   "limitations": ["Concurrent HTTP requests were not exercised."],
   "coverage": [
@@ -202,12 +202,12 @@ Example shape, replace all example content with observations:
     "title": "Duplicate submission",
     "status": "passed",
     "viewport": "1440 × 1000",
-    "role": "QA administrator",
-    "route": "/opportunities",
-    "steps": ["Open Add new.", "Choose the same building and submit valid values."],
+    "role": "QA librarian",
+    "route": "/holds",
+    "steps": ["Open Add new.", "Choose the same book and submit valid values."],
     "before_text": "Base creates a second row.",
     "after_text": "Branch shows an inline error and retains one row.",
-    "why": "The rejected write prevents duplicate open records.",
+    "why": "The rejected write prevents a second open hold.",
     "before_image": "before/duplicate.png",
     "after_image": "after/duplicate.png"
   }],

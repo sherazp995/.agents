@@ -64,6 +64,61 @@ class CheckRepoTest(unittest.TestCase):
     def test_examples_inside_a_code_fence_are_skipped(self):
         self.assertEqual(self.broken('```\nUse the `ghost` skill, `x` step 99.\n```'), [])
 
+    def project_skill(self, link='cohabit/y'):
+        """A skill y in the project folder cohabit, listed as selected, with skills/y linking to `link`."""
+        self.write('skills/cohabit/y/SKILL.md', STEPS)
+        (self.hub / 'selected-skills.json').write_text(json.dumps({'skills': ['x', 'y'], 'roots': []}))
+        if link:
+            (self.hub / 'skills' / 'y').symlink_to(link)
+
+    def test_a_linked_project_skill_passes_and_the_project_folder_is_not_a_skill(self):
+        self.project_skill()
+        self.assertEqual(check.check_repo(self.hub)[1], {'x', 'y'})
+
+    def test_a_project_skill_with_no_link_fails(self):
+        self.project_skill(link=None)
+        with self.assertRaisesRegex(AssertionError, r'skills/cohabit/y has no link at skills/y'):
+            check.check_repo(self.hub)
+
+    def test_a_broken_link_or_a_link_to_the_wrong_place_fails(self):
+        self.project_skill(link=None)
+        self.write('skills/cohabit/z/SKILL.md', STEPS)
+        (self.hub / 'skills' / 'z').symlink_to('cohabit/z')
+        self.write('elsewhere/y/SKILL.md', STEPS)
+        link = self.hub / 'skills' / 'y'
+        for case, target in (('another project skill', 'cohabit/z'), ('outside a project', '../elsewhere/y'),
+                             ('no SKILL.md', 'cohabit/y')):
+            with self.subTest(case):
+                if case == 'no SKILL.md':
+                    (self.hub / 'skills' / 'cohabit' / 'y' / 'SKILL.md').unlink()
+                link.symlink_to(target)
+                with self.assertRaisesRegex(AssertionError, r'skills/y does not link to a project skill named y'):
+                    check.check_repo(self.hub)
+                link.unlink()
+
+    def test_a_linked_project_skill_missing_from_selected_skills_fails(self):
+        self.project_skill()
+        (self.hub / 'selected-skills.json').write_text(json.dumps({'skills': ['x'], 'roots': []}))
+        with self.assertRaisesRegex(AssertionError, r"not listed in selected-skills.json: \['y'\]"):
+            check.check_repo(self.hub)
+
+    def test_a_path_into_a_project_folder_resolves_only_when_the_file_exists(self):
+        self.write('skills/cohabit/profiles/repo.md', 'values\n')
+        self.assertEqual(self.broken('Read skills/cohabit/profiles/repo.md.'), [])
+        self.assertEqual(self.broken('Read ~/.agents/skills/cohabit/profiles/gone.md.'),
+                         ['AGENTS.md:3: no file skills/cohabit/profiles/gone.md'])
+
+    def test_a_broken_reference_inside_a_profile_fails(self):
+        self.write('skills/cohabit/profiles/repo.md', 'Use the `ghost` skill.\n')
+        self.assertEqual(check.check_references(self.hub), ['skills/cohabit/profiles/repo.md:1: no skill `ghost`'])
+
+    def test_a_link_does_not_stop_git_ignored_folders_from_being_skipped(self):
+        self.project_skill()
+        self.write('skills/zz/SKILL.md', STEPS)
+        self.write('.gitignore', 'skills/zz/\n')
+        self.agents('Use the `y` skill, then the `zz` skill.')
+        self.assertEqual(check.check_repo(self.hub)[1], {'x', 'y'})
+
     def test_the_real_checkout_passes(self):
         self.assertEqual(check.check_references(CHECKOUT), [])
 

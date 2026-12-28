@@ -52,8 +52,8 @@ Sections go in this order, and an empty section is left out:
 Sections:
 
 - Every PR link, in every section, reads `<pr title> #<number>`: drop a leading ticket tag such
-  as `[COHABIT-1175]` or `[CI-332]` from the title and put the PR number at the end of the link
-  text, e.g. `[Broker sees the enter details manually message when quote OCR returns nothing #3988](https://github.com/cohabitplatforms/cohabit-web/pull/3988)`.
+  as `[LIBRARY-1175]` or `[LIB-12]` from the title and put the PR number at the end of the link
+  text, e.g. `[Librarian sees the type it in message when the barcode scan finds nothing #3988](https://github.com/example-org/library-app/pull/3988)`.
 - `Reviewed PRs:` lists other people's PRs the user reviewed in this period, on GitHub or in
   a local Claude or Codex review session. One bullet per PR. No sub-bullets, no approved/commented split. Each PR appears once.
 - The user's own PRs never go in `Reviewed PRs:`, even when the user ran local reviews on them
@@ -79,30 +79,30 @@ If a PR had only housekeeping in the period, describe what the PR does overall.
 **Example:**
 ```
 **Reviewed PRs:**
-- [Broker renewals list sorts by expiry date #3812](https://github.com/cohabitplatforms/cohabit-web/pull/3812)
-- [Strata dashboard shows the company logo #3815](https://github.com/cohabitplatforms/cohabit-web/pull/3815)
+- [Loans list sorts by due date #3812](https://github.com/example-org/library-app/pull/3812)
+- [Branch page shows the library logo #3815](https://github.com/example-org/library-app/pull/3815)
 
 **Finalized and merged PRs:**
-- [Fix production errors on the broker new business JSON URL and /users/edit #3790](https://github.com/cohabitplatforms/cohabit-web/pull/3790)
+- [Fix production errors on the new member JSON URL and /users/edit #3790](https://github.com/example-org/library-app/pull/3790)
   - Error pages now show as normal web pages instead of crashing.
   - The resend confirmation page now loads.
 
 **Opened PRs:**
-- [Expert invitation form blocks mismatched passwords before submitting #3811](https://github.com/cohabitplatforms/cohabit-web/pull/3811)
-  - The expert invitation form now checks that both passwords match while you type.
+- [Family invitation form blocks mismatched passwords before submitting #3811](https://github.com/example-org/library-app/pull/3811)
+  - The family invitation form now checks that both passwords match while you type.
   - The browser now blocks the submit and shows "Passwords don't match" when they differ.
   - Before this, the form was sent and the server rejected it.
 
 **Updated PRs:**
-- [Broker cannot create a second open new business opportunity for the same building #3805](https://github.com/cohabitplatforms/cohabit-web/pull/3805) (draft)
-  - Each New Business row now shows the building address under the plan number, so rows with the same plan number can be told apart.
+- [Member cannot place a second hold on the same book #3805](https://github.com/example-org/library-app/pull/3805) (draft)
+  - Each hold row now shows the branch name under the title, so copies of one book can be told apart.
   - The Filters panel now closes when a modal opens, so it no longer covers the modal and blocks its clicks.
-  - Renamed the submit button in the new opportunity modal from "Add building" to "Add opportunity".
+  - Renamed the submit button in the new hold modal from "Add book" to "Place hold".
 
 **WIP branches:**
-- [fix/expert-company-profile-no-company](https://github.com/cohabitplatforms/cohabit-web/tree/fix/expert-company-profile-no-company)
-  - Expert admins with no company now see a clear message instead of an error page.
-  - Experts created by staff in the backend are now linked to the Cohabit company automatically.
+- [fix/librarian-profile-no-branch](https://github.com/example-org/library-app/tree/fix/librarian-profile-no-branch)
+  - Librarians with no branch now see a clear message instead of an error page.
+  - Accounts created by staff in the back office are now linked to the main branch automatically.
 ```
 
 Body lines:
@@ -197,7 +197,7 @@ Never guess a title, a link, or a state. Read them.
   and skip it if there is none. Check the review sessions too, since a run can end before it writes
   a ledger: `agents-hub recent --all-scopes --limit 100`, keeping sessions in the period whose title
   says review or whose folder is a review worktree (`/private/tmp/pr-review/.../<number>-<sha>/wt`
-  gives the PR number; a `cohabit-web-<name>` worktree gives the branch).
+  gives the PR number; a `<repo>-<name>` worktree gives the branch).
 - Read each candidate's author with `gh pr view <n> --repo <owner/repo> --json title,url,author` and keep
   only PRs the user did not author.
 

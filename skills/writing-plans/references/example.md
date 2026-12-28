@@ -1,114 +1,114 @@
-# CI-345: Strata admins see company-wide health scores
+# LIB-12: Family accounts see every card's loans
 
-- Ticket: https://example.atlassian.net/browse/CI-345
-- Branch: fix/strata-manager-insurance-fixes in ../cohabit-web-ci-345-strata-manager-insurance-fixes
-- Plan file: ~/.agents/tmp/plans/cohabit-web-ci-345-strata-manager-insurance-fixes.md
+- Ticket: https://example.atlassian.net/browse/LIB-12
+- Branch: feature/family-loans in ../library-app-lib-12-family-loans
+- Plan file: ~/.agents/tmp/plans/library-app-lib-12-family-loans.md
 - Status: Waiting for your decisions
 
 ## In short
 
-A strata admin who has no buildings of their own sees "Not enough data" for health scores on the dashboard, even though their company has many scored buildings. We will give admins health scores across every company building. Strata admins notice the difference; strata managers keep seeing their own buildings.
+A family account holder who has no books on their own card sees "No loans", even though other cards in the family have books out. We will show the account holder the loans from every card in the family. Account holders notice the difference; other family members keep seeing their own loans.
 
 ## Decisions for you
 
 None. Settled in the plan:
 
-- Health scores are worked out for every company building on each dashboard load, and load time is measured on a large company before the PR: the ticket asks for correct numbers, not caching.
+- Loans are read for every family card on each page load, and load time is measured on a large family before the PR: the ticket asks for a correct list, not caching.
 
 ## How it works today
 
-Dashboard health score for a strata admin with no buildings of their own.
+My loans page for an account holder with no books on their own card.
 
 ```text
-( Strata admin opens Dashboard )
+( Account holder opens My loans )
               |
               v
-[ BUG: health scores use only buildings connected to the admin ]
+[ BUG: the list reads only the account holder's card ]
               |
               v
-< Any of those buildings scored? >--no-->[ BUG: "Not enough data" ]
+< Any book out on that card? >--no-->[ BUG: "No loans" ]
               | yes
               v
-[ Average, Highest and Lowest from own buildings only ]
+[ Title and due date from own card only ]
 ```
 
 ## How it will work
 
 ```text
-( Strata admin opens Dashboard )
+( Account holder opens My loans )
               |
               v
-[ CHANGED: admin's health scores use every company building ]
+[ CHANGED: the list reads every card in the family ]
               |
               v
-< Any company building scored? >--no-->[ "Not enough data" ]
+< Any book out on those cards? >--no-->[ "No loans" ]
               | yes
               v
-[ Average, Highest and Lowest across the company ]
+[ Title, due date and card holder for the whole family ]
 
-  Strata managers: unchanged, own buildings only.
+  Other family members: unchanged, own card only.
 ```
 
 ## What changes
 
 | Area | Today | After | Why |
 |---|---|---|---|
-| Dashboard health score, strata admin | Own buildings only; "Not enough data" when they have none | Every company building | Ticket bullet 1 |
-| Dashboard health score, strata manager | Own buildings | Own buildings, unchanged | Only admins were asked to widen |
+| My loans, account holder | Own card only; "No loans" when it is empty | Every family card | Ticket bullet 1 |
+| My loans, other family member | Own card | Own card, unchanged | Only account holders were asked to see more |
 
 ## Confirmed intent
 
-- Outcome: strata admins see health score average, highest and lowest across the whole company.
-- User: strata admins on the SM dashboard.
-- Why now: admins with no personal buildings see "Not enough data".
-- Success: an admin with no own buildings sees company numbers; managers see no change.
-- Constraint: no schema change; no data beyond what the admin can already see.
-- Out of scope: the health score calculation itself, caching, card layout.
+- Outcome: account holders see the loans and due dates for the whole family.
+- User: family account holders on the My loans page.
+- Why now: account holders with an empty card see "No loans" and miss due dates.
+- Success: an account holder with an empty card sees the family's loans; other members see no change.
+- Constraint: no schema change; no data beyond what the account holder can already see.
+- Out of scope: renewing books, reminders, caching, page layout.
 
 ## Steps
 
-- [ ] 1. Give strata admins health scores across every company building, and keep strata managers on their own buildings.
-  - Files: app/controllers/dashboard_controller.rb, spec/controllers/dashboard_controller_spec.rb
-  - Done when: an admin with no buildings of their own sees the company average, and a manager still sees only their own buildings, in the dashboard controller spec.
-- [ ] 2. Browser check as a strata admin and a strata manager, and time the admin dashboard on a large company.
+- [ ] 1. Show account holders the loans from every family card, and keep other members on their own card.
+  - Files: app/controllers/loans_controller.rb, spec/controllers/loans_controller_spec.rb
+  - Done when: an account holder with an empty card sees the family's loans, and another member still sees only their own, in the loans controller spec.
+- [ ] 2. Browser check as an account holder and another member, and time the page on a large family.
   - Files: none
-  - Done when: both roles show the expected numbers and the timing is in the PR.
+  - Done when: both see the expected list and the timing is in the PR.
 
 ## Tests
 
-- An admin with no buildings of their own and two company buildings scored 80 and 40 sees average 60, highest 80, lowest 40. (`spec/controllers/dashboard_controller_spec.rb`)
-- A manager with one own building scored 70 does not see an unconnected company building scored 20. (`spec/controllers/dashboard_controller_spec.rb`)
+- An account holder with an empty card and two family books out sees both, with due dates. (`spec/controllers/loans_controller_spec.rb`)
+- A member with one book out does not see a book on another family card. (`spec/controllers/loans_controller_spec.rb`)
 
 ## Checks
 
 ```
-TEST_ENV_NUMBER=345 bundle exec rspec spec/controllers/dashboard_controller_spec.rb
-bundle exec rubocop app/controllers/dashboard_controller.rb spec/controllers/dashboard_controller_spec.rb
+TEST_ENV_NUMBER=12 bundle exec rspec spec/controllers/loans_controller_spec.rb
+bundle exec rubocop app/controllers/loans_controller.rb spec/controllers/loans_controller_spec.rb
 ```
 
 ## Risks and not doing
 
 Risks:
-- Slow dashboard for a large company: measured before the PR (settled in Decisions).
+- Slow page for a large family: measured before the PR (settled in Decisions).
 
 Not doing:
-- Caching dashboard numbers.
+- Caching the loan list.
 
 Follow-up ticket suggestions:
-- Cache dashboard health scores if the measured load time on large companies is too slow.
+- Cache the family loan list if the measured load time on large families is too slow.
 
 ## Appendix
 
 ### Root cause
 
-- Health score stats loop over `current_user.current_buildings` even for strata admins: `app/controllers/dashboard_controller.rb:128-135`.
-- Every other dashboard number uses the company's buildings for an admin: `app/controllers/base_controller.rb:27-37`.
+- The loan list loops over `current_user.card.loans` even for account holders: `app/controllers/loans_controller.rb:18-24`.
+- The fines page already reads every family card for an account holder: `app/controllers/fines_controller.rb:12-20`.
 
 ### Request (verbatim)
 
-> Can we change this so that a Strata Admin can see whole portfolio numbers? both from average health score, as well as high and low.
+> Can the account holder see what the whole family has out, with the due dates?
 
 ## Log
 
 - 2026-10-29: plan written.
-- 2026-10-29: Plan review (codex): changes needed, the missing low-score filter step taken.
+- 2026-10-29: Plan review (codex): changes needed, the missing due date column taken.

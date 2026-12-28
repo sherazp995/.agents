@@ -1,6 +1,6 @@
 ---
 name: interview-me
-description: Find out what the user actually wants, and get their decisions, before any plan exists. By default it runs the short form, restating the intent in six lines to get an explicit yes. When the intent is unclear (or the user asks), grill them. Map the decisions as a tree and ask every one that is ready, in rounds, each with a recommended answer, until none are left. Runs before a plan is written (doing-substantial-work step 2, plan mode, work-council, any "plan this" request). Also use when the user says "interview me", "grill me", "are we sure?" or "stress-test my thinking". Skipped for mechanical asks (rename, typo, file move), pure questions, or when the user's message already states all six intent lines.
+description: Find out what the user actually wants, and get their decisions, before any plan exists. By default it runs the short form, restating the intent in six lines to get an explicit yes. When the intent is unclear (or the user asks), grill them. Map the decisions as a tree and ask every one that is ready, in rounds, each with a recommended answer, until none are left. Also asks a written plan's open decisions, each with a recommended answer. Runs before a plan is written (doing-substantial-work step 2, plan mode, work-council, any "plan this" request). Also use when the user says "interview me", "grill me", "are we sure?" or "stress-test my thinking". Skipped for mechanical asks (rename, typo, file move), pure questions, or when the user's message already states all six intent lines.
 ---
 
 # Interview me
@@ -53,6 +53,10 @@ The **frontier** is every decision whose prerequisites are already settled: the 
 - **Listen for "should want".** When an answer sounds like best practice ("scalable", "the standard way", "I should probably..."), ask: "If you didn't have to justify this to anyone, what would you want?"
 
 The interview ends when the frontier is empty: every branch visited, nothing silently assumed. If the rounds keep widening instead of narrowing, say the scope is too big and offer to split it.
+
+## Plan decisions
+
+A plan's open decisions ("Decisions for you") are asked, never just listed or put in a table. When the plan file is written, ask them in the round format above: every decision that is ready, numbered, each with your recommendation. This applies after a short form or a skipped interview too. Write each answer back into the plan, then ask for approval. In a non-interactive run they stay in the plan as blockers.
 
 ## Restate the intent
 

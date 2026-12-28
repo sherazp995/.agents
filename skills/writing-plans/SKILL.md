@@ -7,7 +7,7 @@ description: The one format for every implementation plan, written so the user o
 
 A plan is read by people before it is read by agents. The user, or a junior developer who has never seen the ticket, must be able to answer three questions from the first screen: what is wrong or missing, what will be different afterwards, and what do I need to decide. Proof for reviewers and builders goes lower down, in the appendix.
 
-Write every plan to its plan file (`~/.agents/tmp/plans/`, or plan mode's own plans folder) and show the user its summary, decisions and path, never a plan only in chat. The `plan-guard` hook delivers this skill the first time a session writes a plan, gives the planning steps for each new plan file, and sends back missing or out-of-order sections; once the status says `Waiting for`, it also refuses a plan without its follow-up list, its Log, and its archify diagram.
+Write every plan to its plan file (`~/.agents/tmp/plans/`, or plan mode's own plans folder) and show the user its summary and path, asking its open decisions, never a plan only in chat. The `plan-guard` hook delivers this skill the first time a session writes a plan, gives the planning steps for each new plan file, and sends back missing or out-of-order sections; once the status says `Waiting for`, it also refuses a plan without its follow-up list, its Log, and its archify diagram.
 
 This skill sets the shape only. How a plan is made (interview, advisor opinions, approval, the plan file path) stays with `doing-substantial-work`, `rethink` and `interview-me`.
 
@@ -22,7 +22,7 @@ Copy [references/template.md](references/template.md). A filled example is in [r
 5. **`## What changes`.** A table with one row per behaviour: `| Area | Today | After | Why |`. Write what a user sees or what the system does, not what the code does.
 6. **`## Confirmed intent`.** The six `interview-me` restate lines (Outcome, User, Why now, Success, Constraint, Out of scope), or one line saying the intent was fully stated.
 7. **`## Steps`.** A checklist. Each step: one plain sentence, then `Files:` and `Done when:` lines. Steps are ordered so each one can be checked on its own. `Done when:` states the behaviour itself, never "the specs below": the approval stamp covers only Confirmed intent, Steps and Checks.
-8. **`## Tests`.** One line per test in plain words ("an admin with no buildings of their own sees the company average"), with the spec file at the end of the line.
+8. **`## Tests`.** One line per test in plain words ("an account holder with an empty card sees the family loans"), with the spec file at the end of the line.
 9. **`## Checks`.** The exact commands that prove the work, in a code block.
 10. **`## Risks and not doing`.** Three short lists: what could go wrong and how we guard it; what is deliberately out of scope; `Follow-up ticket suggestions:` for pre-existing issues and out-of-scope improvements found while planning or reviewing, one line each with its evidence.
 11. **`## Appendix`.** Everything the builder or reviewer needs as proof: `### Root cause` with `file:line`, `### Overlap with open PRs`, `### Request (verbatim)` with the ticket text and screenshots, and any separate ticket suggestions.
@@ -43,7 +43,7 @@ Plain characters only, so a chart looks the same in the chat, a terminal, an edi
 < A question? >           --yes-->   arrows, labelled when they branch
 ```
 
-- Draw the flow as the user experiences it: pages, buttons, what they see. Use the screen's own words ("Not enough data", "Filters"), not method names. When there is no user-facing flow (a job, an import, a refactor), draw the data flow the same way.
+- Draw the flow as the user experiences it: pages, buttons, what they see. Use the screen's own words ("No loans", "Renew"), not method names. When there is no user-facing flow (a job, an import, a refactor), draw the data flow the same way.
 - Draw today's flow and the planned flow as two charts with the same starting box, so the reader can compare them line by line.
 - Tag each box that differs. In the after chart: `NEW:` or `CHANGED:` at the start of the box text. In the today chart: `BUG:` on the box that goes wrong, `REMOVED:` on a box that will go away.
 - Keep charts narrow (about 72 characters) and short (about 12 boxes). Split a longer flow into several charts, each with a one-line caption.
@@ -54,27 +54,27 @@ Example:
 
 ```text
 TODAY
-( Strata admin opens Dashboard )
+( Account holder opens My loans )
               |
               v
-< Has buildings of their own? >--no-->[ BUG: "Not enough data" ]
+< Books on their own card? >--no-->[ BUG: "No loans" ]
               | yes
               v
-[ Health score from own buildings only ]
+[ List from own card only ]
 
 AFTER
-( Strata admin opens Dashboard )
+( Account holder opens My loans )
               |
               v
-[ CHANGED: Health score from every company building ]
+[ CHANGED: List from every card in the family ]
               |
               v
-[ Average, highest and lowest shown ]
+[ Title, due date and card holder shown ]
 ```
 
 ## Writing rules
 
-- Plain words. Explain a term the first time it appears ("BIR, the building insurance request"). Use the names the user sees in the app.
+- Plain words. Explain a term the first time it appears ("ISBN, the number on the back of a book"). Use the names the user sees in the app.
 - No `file:line`, class or method names above `## Steps`. Inside Steps, file paths only. Line numbers and code detail live in the appendix.
 - Short sentences, one point per bullet, no dashes in prose (rule 45).
 - Every claim in the appendix carries its proof: `path:line`, a command and its output, or a ticket quote.
@@ -83,4 +83,4 @@ AFTER
 
 ## Showing the plan in chat
 
-Show, in this order: the status line, `In short`, `Decisions for you`, both flowcharts, the `What changes` table, the steps one line each, and the plan file's full path. The rest stays in the file. When the plan is only a rewrite of an earlier one, say what changed in one line first.
+Show, in this order: the status line, `In short`, both flowcharts, the steps one line each, and the plan file's full path. Show no table in chat: `What changes` stays in the file. Then ask every open decision as `interview-me` "Plan decisions" says, with a recommended answer, instead of listing it. With none left, ask for approval. The rest stays in the file. When the plan is only a rewrite of an earlier one, say what changed in one line first.

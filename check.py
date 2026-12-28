@@ -62,14 +62,19 @@ def check(home, repo_only=False):
 
 
 def check_repo(hub):
-    """The checks that read only the checkout: selected skills exist and are all listed, AGENTS.md links
-    survive symlinks, and skill references in the rule and skill docs resolve (check_references)."""
+    """The checks that read only the checkout: project skills are linked, selected skills exist and are all
+    listed, AGENTS.md links survive symlinks, and skill references in the rule and skill docs resolve
+    (check_references)."""
     data = json.loads((hub / 'selected-skills.json').read_text())
     shared = hub / 'skills'
     # App-owned folders: Claude syncs organization skills and Codex rewrites its system skills.
     # Git-ignored folders are downloaded third-party skills (AGENTS.md names their source), not authored.
     names = [p.name for p in shared.iterdir() if not p.name.startswith('.') and p.name != 'synced']
-    authored = set(names) - ignored_folders(hub, [f'skills/{n}' for n in names])
+    ignored = ignored_folders(hub, [f'skills/{n}' for n in names])
+    projects = project_folders(shared, set(names) - ignored)
+    unlinked = broken_project_links(shared, set(names) - ignored, projects)
+    assert not unlinked, 'Project skill links:\n    ' + '\n    '.join(unlinked)
+    authored = set(names) - ignored - projects
     assert set(data['skills']) <= authored, f'Selected skills missing: {sorted(set(data["skills"]) - authored)}'
     assert authored <= set(data['skills']), \
         f'Skills not listed in selected-skills.json: {sorted(authored - set(data["skills"]))}'
@@ -83,29 +88,60 @@ def check_repo(hub):
 
 def ignored_folders(hub, folders):
     """The names of the given repo-relative folders that git ignores. Each is asked with a trailing
-    slash, so a directory pattern (`skills/brag/`) matches even when the folder is absent."""
+    slash, so a directory pattern (`skills/brag/`) matches even when the folder is absent. A link is
+    asked without one: git stops with "beyond a symbolic link" and answers for none of the rest."""
+    asked = [f.rstrip('/') + ('' if (hub / f).is_symlink() else '/') for f in folders]
     found = subprocess.run(['git', 'check-ignore', '--stdin'], cwd=hub, capture_output=True, text=True,
-                           input='\n'.join(f'{f.rstrip("/")}/' for f in folders)).stdout.split()
-    return {Path(f).name for f in found}
+                           input='\n'.join(asked))
+    assert found.returncode in (0, 1), f'git check-ignore failed: {found.stderr.strip()}'
+    return {Path(f).name for f in found.stdout.split()}
+
+
+def project_folders(shared, names):
+    """The names that are one project's folder, not a skill: a real folder with no SKILL.md of its own,
+    holding skills or a profiles/ folder."""
+    return {name for name in names
+            if not (shared / name).is_symlink() and not (shared / name / 'SKILL.md').is_file()
+            and ((shared / name / 'profiles').is_dir() or any((shared / name).glob('*/SKILL.md')))}
+
+
+def broken_project_links(shared, names, projects):
+    """Claude Code finds only skills/<name>, so each skills/<project>/<name> needs a link there."""
+    folders = [(shared / project).resolve() for project in projects]
+    problems = []
+    for name in sorted(names):
+        link = shared / name
+        if not link.is_symlink():
+            continue
+        target = link.resolve()
+        if not ((target / 'SKILL.md').is_file() and target.name == name and target.parent in folders):
+            problems.append(f'skills/{name} does not link to a project skill named {name}')
+    for project in sorted(projects):
+        for skill in sorted((shared / project).glob('*/SKILL.md')):
+            name = skill.parent.name
+            if not (shared / name).is_symlink():
+                problems.append(f'skills/{project}/{name} has no link at skills/{name}')
+    return problems
 
 
 STEP_REF = re.compile(r'`([a-z0-9_-]+)` steps? (\d+)(?: (?:to|and) (\d+))?')
 SKILL_REF = re.compile(r'`([a-z0-9_-]+)` skill\b')
-PATH_REF = re.compile(r'(?:~/\.agents/|(?<![/.\w]))skills/([a-z0-9_-]+)(?=/|\b)')
+PATH_REF = re.compile(r'(?:~/\.agents/|(?<![/.\w]))skills/([a-z0-9_-]+)((?:/[\w-]+(?:\.\w+)*)*)(?=/|\b)')
 
 
 def check_references(hub):
-    """path:line for each skill reference in AGENTS*.md, skills/*/SKILL.md and skills/*/references/*.md
-    that does not resolve. Fenced code blocks are skipped. The forms checked, and only these:
+    """path:line for each skill reference in AGENTS*.md, skills/*/SKILL.md, skills/*/references/*.md and
+    skills/*/profiles/*.md that does not resolve. Fenced code blocks are skipped. The forms checked, and only these:
     (1) `name` step N, `name` steps N to M or N and M (both ends): the skill's SKILL.md has a numbered step N
         (a line `N. **...` or a heading `## N. ...`);
     (2) `name` skill: skills/<name>/SKILL.md exists;
     (3) ~/.agents/skills/<name> or a bare skills/<name> (not inside another path such as
-        .claude/skills/<name>): skills/<name>/ exists.
+        .claude/skills/<name>): skills/<name>/ exists, and when <name> is a project folder, so does the
+        whole path written after it.
     A folder git ignores (a downloaded third-party skill) is skipped."""
     docs = sorted(hub.glob('AGENTS*.md')) + sorted(hub.glob('skills/*/SKILL.md')) \
-        + sorted(hub.glob('skills/*/references/*.md'))
-    refs = []  # (where, name, steps)
+        + sorted(hub.glob('skills/*/references/*.md')) + sorted(hub.glob('skills/*/profiles/*.md'))
+    refs = []  # (where, name, steps, path after the name)
     for doc in docs:
         fenced = False
         for number, line in enumerate(doc.read_text(errors='replace').splitlines(), 1):
@@ -114,14 +150,21 @@ def check_references(hub):
             if fenced or line.lstrip().startswith('```'):
                 continue
             where = f'{doc.relative_to(hub)}:{number}'
-            refs += [(where, m[1], [int(n) for n in m.groups()[1:] if n]) for m in STEP_REF.finditer(line)]
-            refs += [(where, m[1], []) for m in SKILL_REF.finditer(line)]
-            refs += [(where, m[1], []) for m in PATH_REF.finditer(line)]
-    ignored = ignored_folders(hub, sorted({f'skills/{name}' for _, name, _ in refs}))
+            refs += [(where, m[1], [int(n) for n in m.groups()[1:] if n], None) for m in STEP_REF.finditer(line)]
+            refs += [(where, m[1], [], None) for m in SKILL_REF.finditer(line)]
+            refs += [(where, m[1], [], m[2]) for m in PATH_REF.finditer(line)]
+    shared = hub / 'skills'
+    named = {name for _, name, _, _ in refs}
+    ignored = ignored_folders(hub, sorted(f'skills/{name}' for name in named))
+    projects = project_folders(shared, named - ignored)
     broken = []
-    for where, name, steps in refs:
-        skill = hub / 'skills' / name / 'SKILL.md'
+    for where, name, steps, path in refs:
+        skill = shared / name / 'SKILL.md'
         if name in ignored:
+            continue
+        if path is not None and name in projects:
+            if not Path(f'{shared / name}{path}').exists():
+                broken.append(f'{where}: no file skills/{name}{path}')
             continue
         if not skill.is_file():
             broken.append(f'{where}: no skill `{name}`')

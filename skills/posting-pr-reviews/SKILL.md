@@ -1,6 +1,6 @@
 ---
 name: posting-pr-reviews
-description: Post review findings on a GitHub PR as inline comments, one per finding on its line, in one API call under one approval card. Use whenever review findings go to a PR ("post the review", "post as a review on the PR", "add the findings as comments", "request changes on the PR"), after cohabit_pr_review, general-review, a Relay team review or any other review. Also use whenever the user asks to reply to PR comments ("reply", "reply to the comments", "answer the review"): every inline reply goes in one GraphQL call under one approval card. Never post findings as one summary comment or a review body list.
+description: Post review findings on a GitHub PR as inline comments, one per finding on its line, in one API call under one approval card. Use whenever review findings go to a PR ("post the review", "post as a review on the PR", "add the findings as comments", "request changes on the PR"), after general-review, a project's own review skill, a Relay team review or any other review. Also use whenever the user asks to reply to PR comments ("reply", "reply to the comments", "answer the review"): every inline reply goes in one GraphQL call under one approval card. Never post findings as one summary comment or a review body list.
 ---
 
 # Posting PR reviews

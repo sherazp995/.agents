@@ -43,6 +43,12 @@ lists every authored skill; `check.py` requires them and warns about unlisted
 ones. Folders owned by an app, not by you, stay out of git: `skills/synced`
 (Claude organization skills) and `skills/.system` (Codex system skills).
 
+A skill for one project lives in `skills/<project>/<name>/`, with a relative
+link `skills/<name>` to it, because Claude Code only finds skills one folder
+deep. A project's own values (branches, review request, sign-in, design rules)
+go in `skills/<project>/profiles/<repo>.md`, under a `## Match` section saying
+which checkouts it fits. Shared skills name no project.
+
 ## Agents and commands
 
 `agents/<name>.md` is the one definition of each subagent, in Claude's format

@@ -20,10 +20,10 @@ came from a correction or preference the user gave in a past session.
 ### 2. Working worktrees go next to the repo
 
 - Path: the repo's parent folder, named `<repo-name>-<task-or-branch-slug>`.
-- Example: for `~/Documents/zubair549/cohabit-web`, use `~/Documents/zubair549/cohabit-web-ci-326`.
+- Example: for `~/Documents/acme/shop`, use `~/Documents/acme/shop-tk-12`.
 - Command, from the repo root: `git worktree add --no-track -b <branch> ../<repo>-<slug> origin/<base>`.
 - Never inside the repo (`.claude/worktrees/`, the EnterWorktree default).
-- Never in a shared subfolder (`wt/`, `cohabit-web-worktrees/`) or in `/tmp`.
+- Never in a shared subfolder (`wt/`, `<repo>-worktrees/`) or in `/tmp`.
 - Reuse the existing sibling for the same task; do not make a second one.
 - Remove it once the work is done and nothing can be lost: `git status --porcelain --untracked-files=all` is empty, it holds no ignored file a build cannot recreate (`.env`, keys, local databases), and after `git fetch --prune` its HEAD is on a remote branch (`git for-each-ref --contains HEAD refs/remotes`). Remove it from the main checkout: `cd <main checkout> && git worktree remove <path>`; the branch stays. The `worktree-cleanup` Stop hook reminds you once per worktree you created.
 - If a tool picks its own location and cannot be pointed here, tell the user.
@@ -44,8 +44,7 @@ came from a correction or preference the user gave in a past session.
 
 ### 5. Base branch per repo
 
-- `zubair549/cohabit-web`: branch from `origin/develop`.
-- `cohabitplatforms/cohabit-web`: branch from `origin/staging` (memory `cohabit-base-branch-staging`).
+- The repo's own instructions, memory or profile (`~/.agents/skills/*/profiles/`) say which branch to start from. A base the user names wins.
 
 ### Removing many worktrees
 
@@ -56,9 +55,7 @@ came from a correction or preference the user gave in a past session.
 ## Why
 
 - 2026-10-13: "Every agent is starting random worktrees. So we should follow a convention." Then: "the throwaway worktrees can be in some separate folders because I'm not currently working on them."
-- Earlier, in the cohabitplatforms checkout, the user stopped a `.claude/worktrees/` setup: "/Users/hassan/Documents/cohabitplatforms/cohabit-web-*** you need this dir for the worktree."
+- Earlier, the user also stopped a `.claude/worktrees/` setup and asked for a folder next to the repo.
 - A bare push from a branch tracking the shared base once landed a commit on develop that had to be reverted.
 
 _Learned from `global/worktree-location-convention-v2.md` on 2026-10-13._
-_Learned from `-Users-hassan-Documents-cohabitplatforms-cohabit-web/cohabit-worktree-location.md` on 2026-10-13._
-_Learned from `-Users-hassan-Documents-cohabitplatforms-cohabit-web/branch-upstream-push-trap.md` on 2026-10-13._

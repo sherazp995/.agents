@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Read old cohabit_pr_review ledger records for one key and print them as one
+"""Read old project review ledger records for one key and print them as one
 normalized earlier-findings list for general-review. Read-only: never writes.
 
-Usage: python3 old_ledger.py --slug cohabit-web --key 3754 [--branch fix/x] [--json]
+Usage: python3 old_ledger.py --slug <repo name> --key 3754 [--branch fix/x] [--json]
 Exit: 0 found, 3 no old record, 4 some or all old records are locked (partial list printed; do not record).
 
 What it does, so a reader can check it (references/ledger.md, "Old-record adapter"):

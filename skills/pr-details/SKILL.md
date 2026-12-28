@@ -36,7 +36,7 @@ Model the output on the user's recent PRs in this repository
 (`gh pr list --author @me --state all --limit 10`, then `gh pr view <n> --json body`).
 
 **Title:** `[TICKET] <who> <does what>`, a plain sentence about the user-facing
-outcome. For example: `[CI-302] Broker records the premium split and attaches CoC, PDS and FSG on CoC Sent`.
+outcome. For example: `[LIB-12] Account holders see every family loan and its due date`.
 
 **Description section** (the template's first heading):
 - The ticket link on its own line first.

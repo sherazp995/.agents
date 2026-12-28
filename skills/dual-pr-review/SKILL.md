@@ -1,6 +1,6 @@
 ---
 name: dual-pr-review
-description: Review the current branch with two fresh, context-free sessions at once, one Claude and one Codex, each sent only the plain review request (for cohabit-web, "cohabit pr review of current branch with staging"), then report both verdicts side by side. Use when the user asks for a "dual review", "both reviewers", "fresh Claude and Codex review", "review it without context", or invokes /dual-pr-review [base]. Report only; it never edits, commits or pushes.
+description: Review the current branch with two fresh, context-free sessions at once, one Claude and one Codex, each sent only the plain review request, then report both verdicts side by side. Use when the user asks for a "dual review", "both reviewers", "fresh Claude and Codex review", "review it without context", or invokes /dual-pr-review [base]. Report only; it never edits, commits or pushes.
 ---
 
 # Dual PR review
@@ -12,14 +12,14 @@ Two independent reviewers who know nothing about the conversation that built the
 - Checkout: the repository root of the current branch (`git rev-parse --show-toplevel`). Inside a worktree, use the worktree.
 - Base: the explicit argument first, then the target PR base or current project instructions and memory, then `develop`. Resolve it once and send the same base to both reviewers; do not let an old example override current project guidance.
 - Record the branch and `HEAD`. If the tree has uncommitted changes, say so: both reviewers will see them.
-- cohabit-web only: set BRANCH_KEY to `branch-<branch name with / replaced by __>`. Find this branch's KEY, the PR number from `gh pr list --repo cohabitplatforms/cohabit-web --head <branch> --state all --limit 1 --json number -q '.[0].number'`, else BRANCH_KEY. Check both `~/.claude/pr-review-ledger/cohabit-web/agents/{claude,codex}/<KEY>.lock/` and `~/.claude/pr-review-ledger/cohabit-web/agents/{claude,codex}/<BRANCH_KEY>.lock/` (once when the keys match). If any checked lock directory exists, stop and tell the user its path and the run ID from its `run_id` file; if that file is not yet available, say so and still stop. Never remove an existing lock. Locks of unrelated targets, cleanup locks, and the old per-runner `agents/{claude,codex}.lock/` do not block this target. general-review holds its ledger lock only while it writes, so other repos have no running-review marker to check.
+- Read the repo's profile when one matches (`~/.agents/skills/*/profiles/`) and follow its "Dual review" section: the request to send and any running-review lock to check before launching. general-review holds its ledger lock only while it writes, so a repo with no such section has no running-review marker to check.
 - Do not change the checkout while the reviews run: no edits, commits, rebases or pushes until both have finished.
 
 ## 2. Pick the prompt
 
 Send both sessions the same short request and nothing else. No intent, no plan, no earlier findings:
 
-- cohabit-web (`origin` contains `cohabitplatforms/cohabit-web`): `cohabit pr review of current branch with <base>`
+- a repo whose profile gives a dual review request: that request
 - any other repository: `general review of current branch against <base>`
 
 ## 3. Launch
@@ -42,7 +42,7 @@ If the user also requests a separate review, track it separately and collect it 
 
 ## 4. Collect
 
-When the launcher exits, read from the run folder: `claude.md` and `codex.md` (each session's final message), `*.exit`, and the tails of `claude.err` and `codex.log` if an exit code is not 0. Each review also writes its ledger record (cohabit: `~/.claude/pr-review-ledger/cohabit-web/agents/{claude,codex}/<PR number or branch>.md`) and may name a fuller report; read those for the findings.
+When the launcher exits, read from the run folder: `claude.md` and `codex.md` (each session's final message), `*.exit`, and the tails of `claude.err` and `codex.log` if an exit code is not 0. Each review also writes its ledger record (the profile says where, when the repo has its own review skill) and may name a fuller report; read those for the findings.
 
 The launcher sets `AGENT_REVIEW_HEADLESS=1` for both sessions and writes `<reviewer>.incomplete` when a report has no verdict line (a session that ended while its agents still ran). A session that exited non-zero, or ended without a verdict, is reported as "did not finish" with the reason from its log. Never fill its side in yourself.
 

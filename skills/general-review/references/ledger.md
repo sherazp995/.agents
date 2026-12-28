@@ -26,7 +26,7 @@ The ledger is a cache from (target, state) to findings. It relies on four rules:
 | `repro/<RUNNER>/`, `repro/<RUNNER>.old-<…>/` | this agent's proof specs | only this RUNNER |
 
   Other agents' files in `D` (for example `codex.md` when RUNNER is `claude`) are **read-only siblings**: read them to know the other agent's state, never write, move, lock or clean them.
-- Old history, read-only: `~/.claude/pr-review-ledger/<REPO_SLUG>/` (records from the older `cohabit_pr_review` skill). Never write, rename, clean or lock anything there.
+- Old history, read-only: `~/.claude/pr-review-ledger/<REPO_SLUG>/` (records from an older project review skill). Never write, rename, clean or lock anything there.
 
 ## Keys
 
@@ -39,7 +39,7 @@ The ledger is a cache from (target, state) to findings. It relies on four rules:
 | Selected files | `files-<first 12 hex of sha256 of the selection as given: the repo-relative paths, folders or globs, sorted, one per line>` (adding a file inside a selected folder keeps the key and changes STATE) |
 | Whole codebase | `codebase` |
 
-**Encoded name:** replace `%` with `%25`, then `/` with `%2F` (so `fix/x` is `fix%2Fx` and never collides with `fix__x`). Decode in the reverse order. Old `cohabit_pr_review` records keep their own `__` form; the adapter handles those.
+**Encoded name:** replace `%` with `%25`, then `/` with `%2F` (so `fix/x` is `fix%2Fx` and never collides with `fix__x`). Decode in the reverse order. Old project review records keep their own `__` form; the adapter handles those.
 
 A branch target that now has a PR uses the PR key. If this agent has no `<n>/<RUNNER>.md` but has `branch-<encoded name>/<RUNNER>.md`, that branch record is its earlier record (see "Picking the review mode"), and it moves to the PR folder at write time ("Locking").
 
@@ -123,7 +123,7 @@ The output holds the own source record path(s), `state:`, `base_sha:`, every `re
 
 **Other agents' findings** (for the reviewer): if EARLIER has an "other agents" section with records at the same STATE, give each of their OPEN and PARTLY findings your own status and record it as `#<other>:<id> [severity] text — <status> (checked by <your runner>)`. A finding you confirm as still OPEN or PARTLY is a finding of this change and counts toward your verdict like your own; FIXED, N/A, DROPPED and ACCEPTED lines do not. List in the report where you and the other agent disagree.
 
-When an old-ledger record is newer (`date:`) than this agent's record for the same key, say so in one line, because cohabit_pr_review still writes there.
+When an old-ledger record is newer (`date:`) than this agent's record for the same key, say so in one line, because a project review skill can still write there.
 
 For a PR or branch recheck:
 - Say "force-pushed" when `git merge-base --is-ancestor <PREV_STATE> <HEAD>` fails.
@@ -133,7 +133,7 @@ In recheck mode the review covers the whole frozen scope, starts from the delta,
 
 ## Old-record adapter (read-only)
 
-Old `cohabit_pr_review` records are read in place, never copied or moved, by a script that knows their line formats:
+Old project review records are read in place, never copied or moved, by a script that knows their line formats:
 
 ```bash
 python3 -I ~/.agents/skills/general-review/scripts/old_ledger.py --slug <REPO_SLUG> --key <KEY> [--branch <head branch>]

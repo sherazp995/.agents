@@ -63,8 +63,8 @@ steps, and nothing here may destroy work.
 - Touch another session's files, worktrees with unpushed commits, or branches.
 - Run `git reset`, `git clean`, `git branch -D`, or `rm` outside your own paths.
 - Stop a server just to tidy, unless the user named that worktree; then stop
-  its servers first (cohabit: `tunnels.sh down --keep-shared` from that
-  worktree), then `git worktree remove --force`.
+  its servers first (the repo's profile says how, under
+  "Servers"), then `git worktree remove --force`.
 - Count `du` of `/private/var/folders/*/X/com.google.Chrome.code_sign_clone` as
   reclaimable: those are APFS clones, and deleting them frees almost nothing.
 
@@ -83,5 +83,3 @@ Slack backups of deliverables.
 _Learned from `global/cleanup-own-tmp-and-worktrees-v2.md` on 2026-11-24._
 
 _Learned from `global/worktree-delete-rule.md` on 2026-11-24._
-
-_Learned from `-Users-hassan-Documents-cohabitplatforms-cohabit-web/review-runs-max-two-parallel.md` on 2026-11-24._

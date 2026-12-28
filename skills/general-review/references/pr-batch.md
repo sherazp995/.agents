@@ -23,7 +23,7 @@ In Codex, or when leads cannot spawn agents, read [coordinator-owned review dele
 
 ## Repo profile
 
-A profile in `../profiles/<REPO_SLUG>.md` (relative to this file) holds what cannot be detected: the GitHub repo, where checkouts usually live, default base branches, the test environment, proof spec location, services to stub, stack hints for the lenses, and typical FOCUS risks. Read it in step 0 when it exists.
+A profile in `~/.agents/skills/*/profiles/<REPO_SLUG>.md` holds what cannot be detected: the GitHub repo, where checkouts usually live, default base branches, the test environment, proof spec location, services to stub, stack hints for the lenses, and typical FOCUS risks. Read it in step 0 when it exists.
 
 Without a profile, detect what you can (GitHub repo from `origin`, default branch from `gh repo view --json defaultBranchRef`), and give the lead `TEST_SETUP=detect`. The lead then works out the test commands from the repository itself, and falls back to proof by reading when it cannot run tests in isolation. Say in the report that no profile existed.
 

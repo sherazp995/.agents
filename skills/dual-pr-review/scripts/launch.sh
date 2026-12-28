@@ -115,8 +115,8 @@ for reviewer in claude codex; do
     echo "$reviewer did not produce a nonempty report" >&2
     [[ "$status" -ne 0 ]] || status=1
   # A session that ends while its agents still run exits 0 with a progress note.
-  # Whole-line markers from the report templates: general-review's "Verdict:", the batch and
-  # cohabit "**Verdict:" line, or cohabit's "| PR | State | Result |" status table.
+  # Whole-line markers from the report templates: general-review's "Verdict:", the batch
+  # "**Verdict:" line, or a project review's "| PR | State | Result |" status table.
   elif ! LC_ALL=C grep -Eq '^(\*\*)?Verdict: |^\| PR \| State \| Result \|' "$run/$reviewer.md"; then
     echo "$reviewer ended without a verdict" > "$run/$reviewer.incomplete"
     echo "$reviewer ended without a verdict" >&2
