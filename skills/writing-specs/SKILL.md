@@ -44,8 +44,8 @@ assertions that protect the same behavior.
 When a shared lookup changes, use one representative conflicting-data case at
 the layer that consumes it. Do not enumerate every unchanged presentation branch
 just because each can be independently mutated. For example, a banner switched
-to the acting company's membership needs a conflicting-membership regression,
-not another test for every pre-existing banner state. Add another state only if
+to read the member's card at the current branch needs a regression where their
+two cards disagree, not another test for every pre-existing banner state. Add another state only if
 its changed logic or known risk requires it.
 
 Combine assertions for the response, write, and controller-owned side effects of
@@ -173,14 +173,14 @@ Don't write tests whose only job is to restate a declaration: associations, vali
 
 **Don't:**
 ```ruby
-it { is_expected.to belong_to(:building) }
-it { is_expected.to validate_numericality_of(:occurrence_financial_year).only_integer.allow_nil }
+it { is_expected.to belong_to(:branch) }
+it { is_expected.to validate_numericality_of(:publication_year).only_integer.allow_nil }
 ```
 
 **Do:**
 ```ruby
-it 'falls back to the financial year when there is no date' do
-  expect(next_encounter_text(next_encounter: nil, occurrence_financial_year: 2013)).to eq('FY 2013')
+it 'falls back to the publication year when there is no print date' do
+  expect(edition_label(printed_on: nil, publication_year: 2013)).to eq('2013 edition')
 end
 ```
 
@@ -197,7 +197,7 @@ When a mutation survives, trace whether the line can run at all before writing a
 **Do:**
 ```bash
 # drop the guard, run, expect a failure, restore byte-identical, rerun green
-bundle exec rspec spec/models/schedule_spec.rb -e 'hides the inferred year'
+bundle exec rspec spec/models/book_spec.rb -e 'hides the inferred year'
 ```
 
 ### 51. When testing a change, prove the transition
@@ -207,16 +207,16 @@ If a test asserts that something changed (cleared, updated, withdrawn), assert t
 ```ruby
 sync(id, year: 2013)
 sync(id, year: nil)
-expect(Schedule.find(id).occurrence_financial_year).to be_nil # passes even if 2013 was never stored
+expect(Book.find(id).publication_year).to be_nil # passes even if 2013 was never stored
 ```
 
 **Do:**
 ```ruby
 sync(id, year: 2013)
-expect(Schedule.find(id).occurrence_financial_year).to eq(2013)
+expect(Book.find(id).publication_year).to eq(2013)
 
 sync(id, year: nil)
-expect(Schedule.find(id).occurrence_financial_year).to be_nil
+expect(Book.find(id).publication_year).to be_nil
 ```
 
 ### 52. Test as little as possible to reach confidence
@@ -268,7 +268,7 @@ Before adding an example, name the behaviour and the line or branch in app code 
 
 When two examples really are duplicates, keep the one at the lower layer.
 
-**Don't:** `schedule_policy_spec.rb` denies a pending manager, and `schedule_access_spec.rb` also denies a pending, an invited and an archived manager.
+**Don't:** `loan_policy_spec.rb` denies a pending librarian, and `loan_access_spec.rb` also denies a pending, an invited and an archived librarian.
 **Do:** the membership states live in the policy spec; the request spec keeps one denial that proves `authorize` is wired.
 
 ### S4. Table-driven examples only when each row can fail on its own
@@ -283,7 +283,7 @@ Prefer the HTTP result (`have_http_status(:not_found)`, `redirect_to`) over an e
 2. Otherwise `config.action_dispatch.show_exceptions` in `config/environments/test.rb` decides. The Rails 7.1+ default `:rescuable` renders the real 404, so assert the status. Under `:none` the exception reaches the spec, and `raise_error(ActiveRecord::RecordNotFound)` is the assertion. Follow the project's setting; don't change it inside a feature PR.
 
 ### S7. One file per behaviour area, and keep it small
-Name request spec files after one area (`schedule_access_spec.rb`), and keep permissions, page markup and sort order in separate files or lower layers. Measure size against the code it covers, not a fixed line count: compare the spec's lines with the lines of app code it exercises. DHH gives this ratio for a whole codebase: "Code-to-test ratios above 1:2 is a smell, above 1:3 is a stink." Using it per file is this skill's rule of thumb, not his. Past 1:2, stop and apply S1 to S4 before adding more; a request spec several times longer than its controller action usually means the permission matrix belongs in a policy spec.
+Name request spec files after one area (`loan_access_spec.rb`), and keep permissions, page markup and sort order in separate files or lower layers. Measure size against the code it covers, not a fixed line count: compare the spec's lines with the lines of app code it exercises. DHH gives this ratio for a whole codebase: "Code-to-test ratios above 1:2 is a smell, above 1:3 is a stink." Using it per file is this skill's rule of thumb, not his. Past 1:2, stop and apply S1 to S4 before adding more; a request spec several times longer than its controller action usually means the permission matrix belongs in a policy spec.
 
 ### S8. Stubs stay at the boundary
 Stub external services (payment provider, mailers that call out, Sidekiq workers) once in a `before` block. Don't stub the app's own policies, services or models inside a request spec; that turns it into an implementation test (rule 30).

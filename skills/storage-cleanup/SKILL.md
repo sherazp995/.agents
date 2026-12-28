@@ -76,7 +76,7 @@ the disk.
 
 ## Why
 
-Hassan asked on 2026-11-24, after a full disk killed running reviews, that
+The user asked on 2026-11-24, after a full disk killed running reviews, that
 agents clean up after themselves without asking, never destructively, with
 Slack backups of deliverables.
 
