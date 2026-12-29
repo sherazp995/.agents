@@ -1,6 +1,6 @@
-import type { Pool } from 'pg'
+import pg, { type Pool } from 'pg'
 import { randomUUID } from 'node:crypto'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { addCard, listBoards, moveCard, OWN_SOURCE, putCards, releaseCard, stampRevision, takeCard, type Send, type SentCard } from '../../src/board/store.js'
 import { cardWithFamily } from '../../src/board/search.js'
 import { applyMigrations } from '../../src/db/migrate.js'
@@ -129,6 +129,27 @@ describe('task boards', () => {
     expect(await bumped(() => moveCard(pool, id, 'work', own, 'working'))).toEqual([])
     expect(await bumped(() => moveCard(pool, id, 'work', own, 'todo'))).toEqual([own])
     expect(await bumped(() => moveCard(pool, id, 'work', own, 'todo'))).toEqual([])
+  })
+
+  // Each question to a hosted database is a round trip: a send that asked one per card outlived its caller.
+  it('asks the database no more for a send of many cards with former numbers than for a few', async () => {
+    const asked = async (count: number): Promise<number> => {
+      const id = await workspace()
+      const cards = Array.from({ length: count }, (_, at) => card(`task-${at}`, { was: [`card-${at}`, `o/r#${at}`] }))
+      await putCards(pool, id, 'work', 'run', send(1, [card('card-0', { lane: 'todo' })]))
+      const spy = vi.spyOn(pg.Client.prototype, 'query')
+      try {
+        await putCards(pool, id, 'work', 'run', send(2, cards))
+        return spy.mock.calls.length
+      } finally {
+        spy.mockRestore()
+        expect((await listBoards(pool, id))[0]?.cards.map((one) => one.key)).toEqual(cards.map((one) => one.key))
+        const { rows } = await pool.query<{ was: string[] }>("SELECT was FROM task_cards WHERE workspace_id = $1 AND key = $2", [id, `task-${count - 1}`])
+        expect(rows[0]?.was.sort()).toEqual([`card-${count - 1}`, `o/r#${count - 1}`])
+      }
+    }
+
+    expect(await asked(30)).toBe(await asked(3))
   })
 
   it('keeps a card one card when it is sent under a new number, with its claim and its old address', async () => {

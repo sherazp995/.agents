@@ -123,6 +123,9 @@ async function takeOverNumbers(client: PoolClient, where: readonly string[], car
   if (named.length === 0) return new Map()
   const { rows } = await client.query<{ key: string; was: string[] }>(`SELECT key, was FROM task_cards WHERE ${OF_SOURCE} AND was && $4::text[]`, [...where, named])
   const holders = new Map(rows.flatMap((row) => row.was.map((old) => [old, row.key] as const)))
+  // Asked once: a hundred cards name hundreds of former numbers, and few still have a card.
+  const stored = await client.query<{ key: string }>(`SELECT key FROM task_cards WHERE ${OF_SOURCE} AND key = ANY($4::text[])`, [...where, named])
+  const present = new Set(stored.rows.map((row) => row.key))
   const given = new Map<string, string[]>()
   const spoken = new Set<string>()
   for (const card of cards) {
@@ -130,12 +133,20 @@ async function takeOverNumbers(client: PoolClient, where: readonly string[], car
     const mine = (card.was ?? []).filter((old) => !current.has(old) && !spoken.has(old) && (holders.get(old) ?? card.key) === card.key)
     for (const old of mine) {
       spoken.add(old)
-      const found = await client.query(`SELECT 1 FROM task_cards WHERE ${OF_CARD}`, [...where, old])
-      if (found.rows.length > 0) await renumber(client, where, old, card.key)
+      if (present.has(old)) await renumber(client, where, old, card.key)
     }
     if (mine.length > 0) given.set(card.key, mine)
   }
   return given
+}
+
+/** Writes down the former numbers of many cards at once. */
+async function addFormer(client: PoolClient, where: readonly string[], former: ReadonlyMap<string, readonly string[]>): Promise<void> {
+  await client.query(
+    `UPDATE task_cards card SET was = ARRAY(SELECT unnest(card.was) UNION SELECT jsonb_array_elements_text(given.value))
+       FROM jsonb_each($4::jsonb) given WHERE ${OF_SOURCE} AND card.key = given.key`,
+    [...where, JSON.stringify(Object.fromEntries(former))],
+  )
 }
 
 const INSERT_CARDS = `INSERT INTO task_cards AS card (workspace_id, board, source, key, position, lane, title, label, link, facts, stages)
@@ -180,7 +191,7 @@ export async function putCards(pool: Pool, workspaceId: string, board: string, s
         )
       : { rows: [] }
     await client.query(INSERT_CARDS, [...where, JSON.stringify(send.cards)])
-    for (const [key, was] of former) await client.query(`UPDATE task_cards SET was = ARRAY(SELECT DISTINCT unnest(was || $5::text[])) WHERE ${OF_CARD}`, [...where, key, was])
+    if (former.size > 0) await addFormer(client, where, former)
     const finished = [...send.cards.filter((card) => FINISHED.includes(card.lane)).map((card) => card.key), ...left.rows.map((row) => row.key)]
     await client.query(`DELETE FROM task_claims WHERE ${OF_SOURCE} AND key = ANY($4::text[])`, [...where, finished])
     const known = new Set(waited.rows.map((row) => row.key))
