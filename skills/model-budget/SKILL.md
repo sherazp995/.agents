@@ -35,6 +35,8 @@ Never high, xhigh, max, ultra or a banned family unless the user asks in this ch
 
 Only words the user typed in this chat count: a plain sentence ("use fable for this", "run the review at xhigh effort") or a line `allow-model: fable xhigh`. `allow-model: none` takes all of it back, and so does "stop using fable". Never write that line or sentence yourself, and never ask for permission just to get past a refusal: use the cheaper model the refusal names.
 
+A standing exception needs no permission: `local/model-budget.json` (this machine only, git-ignored) lists folders where a read-only `codex exec` may use one family at one costly effort, because that project's own rules require it. It applies only when the chat works inside the folder and the command says `-s read-only`. Only the user adds or widens an exception; never do it to get past a refusal.
+
 Permission does not work from Slack through Relay, from a headless run, or in a new process the chat starts. In Relay, a model the user set on a team member is used as set.
 
 ## A new model or family

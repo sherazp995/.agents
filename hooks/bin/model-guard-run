@@ -45,7 +45,7 @@ def check_shell(event):
     if not re.search(r'\b(claude|codex)\b', command):
         return None
     import commands
-    found, used = commands.problems(command, lambda: permitted(event))
+    found, used = commands.problems(command, lambda: permitted(event), event.get('cwd'))
     if found:
         return {'decision': 'deny', 'reason': 'model-guard: ' + ' '.join(found)}
     if used:

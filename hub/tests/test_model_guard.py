@@ -169,6 +169,38 @@ class ShellTests(GuardCase):
                 self.assertIsNone(self.shell(command))
 
 
+class ExceptionTests(GuardCase):
+    def setUp(self):
+        super().setUp()
+        self.project = self.home / 'project'
+        (self.project / 'sub').mkdir(parents=True)
+        rules = self.home / 'exceptions.json'
+        rules.write_text(json.dumps({'codex_readonly_exceptions': [
+            {'folder': str(self.project), 'family': 'astra', 'effort': 'xhigh'}]}))
+        self.env['MODEL_BUDGET_EXCEPTIONS'] = str(rules)
+
+    def review(self, model='gpt-9-astra', effort='xhigh', sandbox='-s read-only', cwd=None):
+        command = f'codex exec -m {model} -c model_reasoning_effort={effort} {sandbox} "review"'
+        return self.reason('model-guard-run', 'Bash', {'command': command}, cwd=str(cwd or self.project / 'sub'))
+
+    def test_a_read_only_review_in_the_folder_may_use_the_excepted_effort(self):
+        self.assertIsNone(self.review())
+        self.assertIsNone(self.review(sandbox='--sandbox=read-only', cwd=self.project))
+
+    def test_anything_outside_the_exception_is_still_refused(self):
+        for over in ({'model': 'gpt-9-sol'}, {'effort': 'max'}, {'sandbox': ''}, {'sandbox': '-s workspace-write'},
+                     {'sandbox': '-s read-only --full-auto'}, {'sandbox': '-s read-only --add-dir /tmp'},
+                     {'sandbox': '-s read-only -c sandbox_mode=danger-full-access'}, {'sandbox': '-- -s read-only'},
+                     {'cwd': self.home}):
+            with self.subTest(over=over):
+                self.assertIn('above', self.review(**over))
+
+    def test_without_the_file_there_is_no_exception(self):
+        self.env['MODEL_BUDGET_EXCEPTIONS'] = str(self.home / 'missing.json')
+
+        self.assertIn('above', self.review())
+
+
 class RunningHelperTests(GuardCase):
     def helper(self, tool='Read', **over):
         return self.reason('model-guard-run', tool, {}, agent_id='a1', **over)

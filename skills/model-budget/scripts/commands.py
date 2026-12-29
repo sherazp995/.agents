@@ -5,6 +5,7 @@ resolver call written in place of the name. Commands a script file or another pr
 out of sight.
 """
 from importlib.machinery import SourceFileLoader
+import json
 import os
 from pathlib import Path
 import re
@@ -20,6 +21,9 @@ HELP = {'-h', '--help', '-v', '--version', '-V'}
 CODEX_WITH_VALUE = {'-c', '--config', '-m', '--model', '-C', '--cd', '-s', '--sandbox', '-a', '--ask-for-approval',
                     '-p', '--profile', '-i', '--image', '--enable', '--disable', '--color', '-o',
                     '--output-last-message', '--output-schema', '--add-dir', '--web-search', '--service-tier'}
+# This machine's standing exceptions (git-ignored), for work whose own rules require a costly effort.
+EXCEPTIONS = Path(__file__).resolve().parents[3] / 'local' / 'model-budget.json'
+UNSANDBOXED = {'--dangerously-bypass-approvals-and-sandbox', '--yolo', '--full-auto'}
 EXAMPLE = {'claude': '--model <name> --effort <level>', 'codex': '-m <name> -c model_reasoning_effort=<level>'}
 
 
@@ -77,7 +81,32 @@ def readable(client, value):
     return value.strip().strip('"\'')
 
 
-def problems(command, grants):
+def read_only(args):
+    """True when a `codex` command says it runs in the read-only sandbox and nothing widens that."""
+    args = args[:args.index('--')] if '--' in args else args  # what follows is prompt text
+    config = [v.split('=', 1) for v in remote.option_values(args, ['-c', '--config']) if '=' in v]
+    modes = remote.option_values(args, ['-s', '--sandbox']) + [v for k, v in config if k.strip() == 'sandbox_mode']
+    widened = UNSANDBOXED & set(args) or remote.option_values(args, ['--add-dir'])
+    return bool(modes) and not widened and all(mode.strip().strip('"\'') == 'read-only' for mode in modes)
+
+
+def excepted(program, model, effort, cwd):
+    """True when a standing exception covers this start: a read-only `codex` run, from a chat working
+    inside the exception's folder, of its family at its effort."""
+    if os.path.basename(program[0]) != 'codex' or not cwd or not read_only(program[1:]):
+        return False
+    try:
+        path = Path(os.environ.get('MODEL_BUDGET_EXCEPTIONS') or EXCEPTIONS)
+        rules = json.loads(path.read_text())['codex_readonly_exceptions']
+        here = Path(cwd).expanduser().resolve()
+        return any(here.is_relative_to(Path(rule['folder']).expanduser().resolve())
+                   and models.family_of('codex', model) == rule['family'] and effort == rule['effort']
+                   for rule in rules)
+    except (OSError, ValueError, KeyError, TypeError):  # no file, or one that cannot be read: no exception
+        return False
+
+
+def problems(command, grants, cwd=None):
     """([refusals], {permission: sentence} used). `grants()` is read only when something needs it."""
     found, used = [], {}
     if not re.search(r'\b(claude|codex)\b', command):
@@ -96,6 +125,8 @@ def problems(command, grants):
         for model in chosen or [None]:
             for effort in efforts or [None]:
                 problem, needed = models.check(client, model, effort)
+                if problem and model and effort and excepted(program, model, effort, cwd):
+                    problem, _ = models.check(client, model, effort, {effort})
                 if problem and model and effort:
                     permitted = grants()
                     problem, needed = models.check(client, model, effort, permitted)
