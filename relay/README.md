@@ -831,6 +831,32 @@ to it. Removing an entry falls back to the next layer down.
   answer once this one has added the env tables, and `relay env` says so
   until the database is updated.
 
+### Model and effort from Slack
+
+A Relay owner picks a thread's model and effort by **starting** a message with
+them, in a mention, a DM or a reply:
+
+```
+@Relay model: opus effort: high fix the flaky spec
+```
+
+- `model:` takes a family name from `skills/model-budget/policy.json`
+  (`haiku`, `sonnet`, `opus`, `fable`, `luna`, `sol`, `astra`, and its other
+  names) or a full `claude-` or `gpt-` name. The name picks Claude or Codex.
+- `effort:` takes `low`, `medium`, `high`, `xhigh`, `max`, or `ultra` for a
+  Codex model.
+- One alone keeps the other. `default` goes back to Relay's own, or to the
+  lead's in a team thread.
+- The thread keeps them until changed, and Relay confirms each change in one
+  line. A change made while a turn runs applies from the next one.
+- A wrong family name, or `ultra` without a Codex model, changes nothing and
+  the message says why. A full name that does not exist fails when it runs.
+- A thread with a model waits for that client's logins rather than cross over,
+  and free logins are never used for a thread with its own settings.
+- Only owners: a member's words, a reminder and `relay tasks reply` change
+  nothing. An open terminal chat keeps what it was started with, and team
+  members keep their own.
+
 ### Terminal chats: `relay claude` and `relay codex`
 
 Run `relay claude` or `relay codex` instead of `claude` or `codex`, with the

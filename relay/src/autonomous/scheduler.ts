@@ -491,7 +491,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
 
     if (result.kind === 'no_account') {
       await durably(() => post(task, result.reason))
-      await durably(() => updateTask(deps.pool, lease, { nextWakeupAt: result.wakeAtMs === null ? null : new Date(result.wakeAtMs) }))
+      // A message that arrived during the run, say with another model, still wakes the task at once.
+      await durably(() => parkTask(deps.pool, lease, dueAt, result.wakeAtMs === null ? null : new Date(result.wakeAtMs)))
       return
     }
     // Account fallbacks are relay's business, not the thread's.
@@ -560,8 +561,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       }
       const fresh = (await loadTask(deps.pool, taskId)) ?? current
       const fileOf = new Map(fresh.files.map((file) => [file.slackFileId, file]))
+      // A message that changed the model or effort, and all after it, wait for a run started with them.
+      const waiting = fresh.pendingEvents.filter(isNew)
+      const change = waiting.findIndex((event) => event.newSettings === true)
       // A file that arrived after the download is still pending: its message waits for the next tick.
-      const events = fresh.pendingEvents.filter(isNew).filter((event) => event.fileIds.every((id) => fileOf.get(id)?.status !== 'pending'))
+      const events = (change === -1 ? waiting : waiting.slice(0, change)).filter((event) => event.fileIds.every((id) => fileOf.get(id)?.status !== 'pending'))
       if (events.length === 0) return
       const files = events.flatMap((event) => event.fileIds.flatMap((id) => fileOf.get(id) ?? []))
       const text = renderNewMessages(events, files, await deps.effects.names?.())

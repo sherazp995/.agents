@@ -47,9 +47,9 @@ export function claudeUserLine(text: string): string {
 }
 
 /** The prompt goes on stdin (`claudeUserLine`), not in the arguments. */
-/** `model` picks the model, else Claude's ordinary one; a free login keeps its own. `noMcp` starts with no MCP servers (none configured, and the user's ignored). */
-export function buildClaudeArgs(params: { brief: string; settingsJson: string; resume?: string; model?: string; noMcp?: boolean; replayInput?: boolean; freeModel?: boolean }): string[] {
-  const [modelFlag, ordinary, ...effort] = CLAUDE_ORDINARY
+/** `model` and `effort` pick them, else Claude's ordinary ones; a free login keeps its own. `noMcp` starts with no MCP servers (none configured, and the user's ignored). */
+export function buildClaudeArgs(params: { brief: string; settingsJson: string; resume?: string; model?: string; effort?: string; noMcp?: boolean; replayInput?: boolean; freeModel?: boolean }): string[] {
+  const [modelFlag, ordinary, effortFlag, ordinaryEffort] = CLAUDE_ORDINARY
   // A login that costs nothing runs whatever its provider offers, so it is given no model of ours.
   const model = params.model ?? (params.freeModel === true ? undefined : ordinary)
   return [
@@ -67,14 +67,14 @@ export function buildClaudeArgs(params: { brief: string; settingsJson: string; r
     '--settings',
     params.settingsJson,
     ...(model !== undefined ? [modelFlag, model] : []),
-    ...(params.freeModel === true ? [] : effort),
+    ...(params.freeModel === true ? [] : [effortFlag, params.effort ?? ordinaryEffort]),
     ...(params.noMcp === true ? ['--strict-mcp-config'] : []),
     ...(params.resume !== undefined ? ['--resume', params.resume] : []),
   ]
 }
 
 /** Global options go before `resume`: codex-cli 0.164.0 rejects them after it. `overrides` carry the hook. */
-export function buildCodexArgs(params: { prompt: string; overrides: readonly string[]; resume?: string; model?: string; noMcp?: boolean }): string[] {
+export function buildCodexArgs(params: { prompt: string; overrides: readonly string[]; resume?: string; model?: string; effort?: string; noMcp?: boolean }): string[] {
   return [
     'exec',
     '--json',
@@ -83,7 +83,7 @@ export function buildCodexArgs(params: { prompt: string; overrides: readonly str
     ...params.overrides.flatMap((override) => ['-c', override]),
     ...(params.noMcp === true ? ['-c', 'mcp_servers={}'] : []),
     '-c',
-    'model_reasoning_effort="medium"',
+    `model_reasoning_effort="${params.effort ?? 'medium'}"`,
     ...(params.model !== undefined ? ['-m', params.model] : []),
     ...(params.resume !== undefined ? ['resume', params.resume] : []),
     params.prompt,

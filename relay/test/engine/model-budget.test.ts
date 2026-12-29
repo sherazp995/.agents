@@ -29,6 +29,12 @@ describe("Codex's model is asked for per login", () => {
     expect(await codexModel('small', { CODEX_HOME: '/logins/two' })).toBe('resolve-codex-small@/logins/two')
   })
 
+  it('asks for a family a thread names', async () => {
+    const codexModel = await withResolver('import sys\nprint("-".join(sys.argv[1:]))\n')
+
+    expect(await codexModel('astra', {})).toBe('resolve-codex-astra')
+  })
+
   it('names nothing when the resolver cannot tell', async () => {
     const codexModel = await withResolver('raise SystemExit(1)\n')
 

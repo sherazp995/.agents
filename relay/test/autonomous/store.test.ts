@@ -264,6 +264,78 @@ describe('autonomous store', () => {
     })
   })
 
+  describe('model and effort asked in the thread', () => {
+    async function ask(workspaceId: string, principalId: string, eventId: string, change: Record<string, string | null>, extra: Partial<IntakeMentionParams> = {}) {
+      const outbox = {
+        async enqueue(action: { kind: string; text?: string }, workspace: string, executor?: PoolClient) {
+          await (executor ?? pool).query(`INSERT INTO outbox (workspace_id, adapter, action, next_attempt_at) VALUES ($1, 'test', $2, now())`, [workspace, action])
+          return ''
+        },
+      }
+      const result = await intakeMention(pool, { ...intakeParams(workspaceId, principalId, 'C1:20.1', eventId), settings: { ask: { change }, outbox }, ...extra })
+      if (result.kind === 'not_autonomous') throw new Error('expected a task')
+      return result.task
+    }
+    async function answers(workspaceId: string): Promise<string[]> {
+      const { rows } = await pool.query<{ text: string }>(`SELECT action->>'text' AS text FROM outbox WHERE workspace_id = $1 ORDER BY created_at, id`, [workspaceId])
+      return rows.map((row) => row.text)
+    }
+
+    it('saves it with the message, keeps the half not named, resets on default, and answers once per message', async () => {
+      const { workspaceId, principalId } = await setup()
+
+      expect(await ask(workspaceId, principalId, 'C1:20.1', { model: 'opus', effort: 'high' })).toMatchObject({ agentModel: 'opus', agentEffort: 'high' })
+      await ask(workspaceId, principalId, 'C1:20.2', { effort: 'low' })
+      const redelivered = await ask(workspaceId, principalId, 'C1:20.2', { effort: 'max' })
+      expect(redelivered).toMatchObject({ agentModel: 'opus', agentEffort: 'low' })
+      const same = await ask(workspaceId, principalId, 'C1:20.3', { effort: 'low' })
+      const reset = await ask(workspaceId, principalId, 'C1:20.4', { model: null, effort: null })
+
+      expect(reset).toMatchObject({ agentModel: null, agentEffort: null })
+      // Only a message that changed something waits for a new run.
+      expect(same.pendingEvents.map((event) => event.newSettings ?? false)).toEqual([true, true, false])
+      expect(await answers(workspaceId)).toEqual([
+        'This thread now runs on opus at high effort.',
+        'This thread now runs on opus at low effort.',
+        'This thread now runs on opus at low effort.',
+        'This thread now runs on the default model and effort.',
+      ])
+    })
+
+    it('refuses a pair that cannot run and leaves the settings alone', async () => {
+      const { workspaceId, principalId } = await setup()
+      await ask(workspaceId, principalId, 'C1:20.1', { model: 'astra', effort: 'ultra' })
+
+      const task = await ask(workspaceId, principalId, 'C1:20.2', { model: 'opus' })
+
+      expect(task).toMatchObject({ agentModel: 'astra', agentEffort: 'ultra' })
+      expect((await answers(workspaceId)).at(-1)).toContain('ultra effort works with a Codex model only')
+    })
+
+    it('takes none for a reminder, a stopped task or a failed intake', async () => {
+      const { workspaceId, principalId } = await setup()
+
+      await expect(
+        intakeMention(failingPool('UPDATE autonomous_tasks SET agent_model'), {
+          ...intakeParams(workspaceId, principalId, 'C1:20.1', 'C1:20.1'),
+          settings: { ask: { change: { model: 'opus' } }, outbox: { enqueue: async () => '' } },
+        }),
+      ).rejects.toThrow('injected failure')
+      expect(await count('autonomous_tasks', workspaceId)).toBe(0)
+
+      const reminder = await ask(workspaceId, principalId, 'C1:20.1', {}, { readOnly: true })
+      const reply = await ask(workspaceId, principalId, 'C1:20.2', { model: 'opus' })
+      expect([reminder.agentModel, reply.agentModel]).toEqual([null, null])
+      expect((await answers(workspaceId)).at(-1)).toContain('a reminder task')
+
+      await markTaskStopped(pool, reply.id)
+      const before = await answers(workspaceId)
+      const stopped = await ask(workspaceId, principalId, 'C1:20.3', { model: 'opus' })
+      expect(stopped.agentModel).toBeNull()
+      expect(await answers(workspaceId)).toEqual(before)
+    })
+  })
+
   it('leaves existing approval rows readable with a null receipt and the standard kind', async () => {
     const { rows } = await pool.query<{ column_name: string; column_default: string | null }>(
       `SELECT column_name, column_default FROM information_schema.columns

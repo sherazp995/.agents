@@ -37,7 +37,7 @@ Only words the user typed in this chat count: a plain sentence ("use fable for t
 
 A standing exception needs no permission: `local/model-budget.json` (this machine only, git-ignored) lists folders where a read-only `codex exec` may use one family at one costly effort, because that project's own rules require it. It applies only when the chat works inside the folder and the command says `-s read-only`. Only the user adds or widens an exception; never do it to get past a refusal.
 
-Permission does not work from Slack through Relay, from a headless run, or in a new process the chat starts. In Relay, a model the user set on a team member is used as set.
+Permission does not work from Slack through Relay, from a headless run, or in a new process the chat starts. In Relay, a model the user set on a team member is used as set, and an owner can choose a Slack thread's own model and effort by starting a message with `model:` and `effort:` (relay/README.md). That choice is the thread's chat only: what its helpers may run does not change.
 
 ## A new model or family
 

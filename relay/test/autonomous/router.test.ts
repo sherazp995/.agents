@@ -77,6 +77,7 @@ describe('autonomous router', () => {
       outbox: outbox(),
       chatFolder: (text: string) => (text.includes('winad') ? '/repos/winad' : '/repos/agents'),
       reminderFolder: (text: string) => (text.includes('winad') ? '/repos/winad' : undefined),
+      isOwner: async () => false,
       wakes: 0,
       wake: () => {
         result.wakes += 1
@@ -104,7 +105,63 @@ describe('autonomous router', () => {
     } as unknown as ChatEvent
   }
 
+  const reminder = (workspaceId: string, principalId: string, text: string, ts: string): ChatEvent => ({ ...event(workspaceId, principalId, text, ts), origin: 'reminder' })
+
   const thread = (ts: string) => ({ threadRef: `slack:C1:${ts}:${randomUUID()}`, replyRef: { channel: 'C1', thread: ts } })
+
+  describe('model and effort asked in a message', () => {
+    async function send(principalId: string, workspaceId: string, text: string, isOwner: () => Promise<boolean>, from: (ts: string) => ChatEvent = (ts) => event(workspaceId, principalId, text, ts)) {
+      const where = thread('40.1')
+      const routed = deps({ isOwner })
+      await routeAutonomousEvent(routed, from('40.1'), where)
+      const session = await findActiveSession(pool, { workspaceId, adapter: 'slack', threadRef: where.threadRef })
+      const task = await loadTaskBySession(pool, session?.id ?? '')
+      const posts = await (routed.outbox as ReturnType<typeof outbox>).queued(workspaceId)
+      return { model: task?.agentModel, effort: task?.agentEffort, posts: posts.map((post) => (post as { text?: string }).text) }
+    }
+
+    it("takes an owner's and confirms it in the thread", async () => {
+      const { workspaceId, requester } = await setup()
+
+      expect(await send(requester, workspaceId, '<@U0RELAY> model: sol effort: low fix it', async () => true)).toEqual({
+        model: 'sol',
+        effort: 'low',
+        posts: ['This thread now runs on sol at low effort.'],
+      })
+    })
+
+    it('leaves a reply that opens to a teammate as ordinary words', async () => {
+      const { workspaceId, requester } = await setup()
+
+      const result = await send(requester, workspaceId, '', async () => true, (ts) => ({ ...event(workspaceId, requester, '<@U0MATE> model: opus would do it', ts), mentionsBot: false }))
+
+      expect(result).toEqual({ model: null, effort: null, posts: [] })
+    })
+
+    it("leaves a member's as ordinary words", async () => {
+      const { workspaceId, member } = await setup()
+
+      expect(await send(member, workspaceId, 'model: opus', async () => false)).toEqual({ model: null, effort: null, posts: [] })
+    })
+
+    it('never reads a reminder, whoever it acts as', async () => {
+      const { workspaceId, requester } = await setup()
+
+      const result = await send(requester, workspaceId, '', async () => true, () => reminder(workspaceId, requester, 'model: opus status for winad', '40.1'))
+
+      expect(result).toEqual({ model: null, effort: null, posts: [] })
+    })
+
+    it('changes nothing and says so when the owner check fails', async () => {
+      const { workspaceId, requester } = await setup()
+
+      const result = await send(requester, workspaceId, 'model: opus', async () => {
+        throw new Error('database away')
+      })
+
+      expect(result).toMatchObject({ model: null, effort: null, posts: [expect.stringContaining('could not check that you are an owner')] })
+    })
+  })
 
   describe('extension token and profile words', () => {
     const TOKEN = 'k3y-AbCdEf_0123456789'
@@ -143,7 +200,7 @@ describe('autonomous router', () => {
         ext.rememberDm(threadRef, browser)
       }
 
-      await routeAutonomousEvent(deps({ pool: watchedPool, extension: { isOwner: ext.isOwner, rememberDm } }), dm(workspaceId, requester, `fix it PLAYWRIGHT_MCP_EXTENSION_TOKEN=${TOKEN} PLAYWRIGHT_MCP_PROFILE_DIR_NAME="Profile 3"`, '30.1'), where)
+      await routeAutonomousEvent(deps({ pool: watchedPool, isOwner: ext.isOwner, rememberDm }), dm(workspaceId, requester, `fix it PLAYWRIGHT_MCP_EXTENSION_TOKEN=${TOKEN} PLAYWRIGHT_MCP_PROFILE_DIR_NAME="Profile 3"`, '30.1'), where)
 
       expect(ext.remembered).toEqual([{ threadRef: where.threadRef, browser: { token: TOKEN, profile: 'Profile 3' } }])
       expect(intakeStarted).toBe(true)
@@ -156,7 +213,7 @@ describe('autonomous router', () => {
       const where = dmThread('30.2')
       const ext = extension(false)
 
-      await routeAutonomousEvent(deps({ extension: ext }), dm(workspaceId, member, `fix it PLAYWRIGHT_MCP_EXTENSION_TOKEN=${TOKEN}`, '30.2'), where)
+      await routeAutonomousEvent(deps({ isOwner: ext.isOwner, rememberDm: ext.rememberDm }), dm(workspaceId, member, `fix it PLAYWRIGHT_MCP_EXTENSION_TOKEN=${TOKEN}`, '30.2'), where)
 
       expect(ext.remembered).toEqual([])
       expect(await storedText(workspaceId, where.threadRef)).toBe('fix it')
@@ -167,7 +224,7 @@ describe('autonomous router', () => {
       const where = thread('30.3')
       const ext = extension(true)
 
-      await routeAutonomousEvent(deps({ extension: ext }), event(workspaceId, requester, `PLAYWRIGHT_MCP_EXTENSION_TOKEN=${TOKEN}`, '30.3'), where)
+      await routeAutonomousEvent(deps({ isOwner: ext.isOwner, rememberDm: ext.rememberDm }), event(workspaceId, requester, `PLAYWRIGHT_MCP_EXTENSION_TOKEN=${TOKEN}`, '30.3'), where)
 
       expect(ext.remembered).toEqual([])
       expect(await storedText(workspaceId, where.threadRef)).toBe(EXTENSION_ONLY_NOTE)
@@ -178,7 +235,7 @@ describe('autonomous router', () => {
       const where = dmThread('30.4')
       const ext = extension(true)
 
-      await routeAutonomousEvent(deps({ extension: ext }), dm(workspaceId, requester, 'just fix it', '30.4'), where)
+      await routeAutonomousEvent(deps({ isOwner: ext.isOwner, rememberDm: ext.rememberDm }), dm(workspaceId, requester, 'just fix it', '30.4'), where)
 
       expect(ext.remembered).toEqual([])
       expect(await storedText(workspaceId, where.threadRef)).toBe('just fix it')
@@ -301,7 +358,6 @@ describe('autonomous router', () => {
   })
 
   describe('a Slackbot reminder', () => {
-    const reminder = (workspaceId: string, principalId: string, text: string, ts: string): ChatEvent => ({ ...event(workspaceId, principalId, text, ts), origin: 'reminder' })
 
     it('starts a read-only task that stays read-only after a reply in its thread, and keeps the reminder as its source', async () => {
       const { workspaceId, requester } = await setup()

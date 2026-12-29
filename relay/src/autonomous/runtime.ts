@@ -308,10 +308,8 @@ export async function startAutonomousRuntime(options: AutonomousRuntimeOptions):
           chatFolder: (text) => chatFolder(text, repos()),
           reminderFolder: (text) => textFolder(text, repos()),
           wake: () => scheduler.wake(),
-          extension: {
-            isOwner: (workspace, principalId) => principalIsOwner(pool, workspace, principalId),
-            rememberDm: (threadRef, browser) => extensionTokens.rememberDm(threadRef, browser),
-          },
+          isOwner: (workspace, principalId) => principalIsOwner(pool, workspace, principalId),
+          rememberDm: (threadRef, browser) => extensionTokens.rememberDm(threadRef, browser),
           log,
         },
         event,
@@ -378,8 +376,12 @@ export async function planTurnWithEnv(setup: SpawnSetup, envs: Pick<SessionEnvs,
     envs.forget(task.id)
     return buildSpawnPlan(setup, params)
   }
-  // A member's model is the user's own choice; only an unchosen Codex one is looked up.
-  const picked = params.account.client === 'codex' && params.subject.model === null ? await (setup.codexModel ?? codexModel)('middle', params.account.env) : undefined
+  // A member's or lead's model is the user's own choice; an unchosen Codex one, or a family the thread asks for, is looked up on this login.
+  const wanted = params.subject.choice?.model ?? null
+  const family = wanted !== null && !wanted.startsWith('gpt-') ? wanted : wanted === null && params.subject.model === null ? 'middle' : null
+  const picked = params.account.client === 'codex' && family !== null ? await (setup.codexModel ?? codexModel)(family, params.account.env) : undefined
+  // The login's own default is never what an asked family means.
+  if (params.account.client === 'codex' && wanted !== null && family !== null && picked === undefined) return { kind: 'model_unavailable' }
   const resolved = await envs.forSession({ taskId: task.id, threadRef, cwd: turnCwd(params.context, params.subject), track: params.subject.assignment === undefined })
   if (resolved.kind === 'unreadable') return { kind: 'env_unreadable', reason: resolved.reason }
   return buildSpawnPlan(setup, picked === undefined ? params : { ...params, codexModel: picked }, resolved.env)
@@ -397,7 +399,14 @@ export function buildSpawnPlan(setup: SpawnSetup, params: SpawnPlanParams, resol
   // A member works in its worktree; a task's chat folder is set at intake, the home folder only for one created before that.
   const cwd = turnCwd(context, subject)
   const brief = subject.brief ?? WORKER_BRIEF
-  const flags = { ...(params.resume !== undefined ? { resume: params.resume } : {}), ...(subject.model !== null ? { model: subject.model } : {}), ...(subject.noMcp || params.freeModel === true ? { noMcp: true } : {}) }
+  const model = subject.choice?.model ?? subject.model
+  const effort = subject.choice?.effort ?? null
+  const flags = {
+    ...(params.resume !== undefined ? { resume: params.resume } : {}),
+    ...(model !== null ? { model } : {}),
+    ...(effort !== null ? { effort } : {}),
+    ...(subject.noMcp || params.freeModel === true ? { noMcp: true } : {}),
+  }
   const readOnly = context.task.readOnly
   // runTurnOnPool binds a read-only task to Claude; this refuses a plan that would lift it anyway.
   if (readOnly && (account.client !== 'claude' || !subject.noMcp)) throw new Error('a read-only task only runs on Claude with no MCP servers')
@@ -417,7 +426,8 @@ export function buildSpawnPlan(setup: SpawnSetup, params: SpawnPlanParams, resol
   return {
     bin: setup.codexBin,
     // codex has no appended system prompt: the brief leads the prompt.
-    args: buildCodexArgs({ prompt: `${brief}\n\n${context.prompt}`, overrides: buildCodexHookOverrides({ hookCommand: setup.hookCommand }), ...(params.codexModel !== undefined ? { model: params.codexModel } : {}), ...flags }),
+    // The name looked up for this login wins over the family asked for.
+    args: buildCodexArgs({ prompt: `${brief}\n\n${context.prompt}`, overrides: buildCodexHookOverrides({ hookCommand: setup.hookCommand }), ...flags, ...(params.codexModel !== undefined ? { model: params.codexModel } : {}) }),
     cwd,
     env,
   }

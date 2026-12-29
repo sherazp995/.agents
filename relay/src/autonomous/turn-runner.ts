@@ -20,6 +20,7 @@ import type { InvocationContext } from '../engine/hook-bridge.js'
 import type { ChatSync, RestoreResult } from '../failover/chats.js'
 import { createRun, finishRun, startRun } from '../runs/store.js'
 import { chooseAccount, COOLDOWN_MS, orderForSubject, type Account, type AccountClient, type CooldownStore } from './accounts.js'
+import { modelClient, type ThreadChoice } from './model-choice.js'
 import { isFreeAccount } from './free-model.js'
 import { chatTranscriptPath } from './prompt.js'
 import type { TurnRequestContext, TurnResult } from './scheduler.js'
@@ -34,8 +35,12 @@ export type SpawnPlan = Pick<TurnRequest, 'bin' | 'args' | 'cwd' | 'env' | 'inpu
   dispose?: () => Promise<void>
 }
 
-/** A turn that must not start yet: a stored env it needs cannot be read here (src/worker-env/sessions.ts). */
-export type SpawnRefusal = { kind: 'env_unreadable'; reason: string }
+/**
+ * A turn that must not start on this login: a stored env it needs cannot be
+ * read here (src/worker-env/sessions.ts), or the login cannot name the model
+ * the thread asks for.
+ */
+export type SpawnRefusal = { kind: 'env_unreadable'; reason: string } | { kind: 'model_unavailable' }
 
 /**
  * Whose turn this is: the session, login and client binding it uses, and
@@ -52,6 +57,8 @@ export type TurnSubject = {
   /** Only this client's logins are used; when all are out, the turn waits. */
   client: AccountClient | null
   model: string | null
+  /** What an owner asked for in the thread, over the model above; a team member and a reminder have none. */
+  choice?: ThreadChoice
   /** The folder the CLI runs in; null for the task's own. */
   cwd: string | null
   /** The appended system prompt; null for the thread agent's brief. */
@@ -71,6 +78,7 @@ export function taskSubject(task: TurnRequestContext['task']): TurnSubject {
     preference: preferenceOf(task.agentPreference),
     client: null,
     model: null,
+    choice: { model: task.agentModel, effort: task.agentEffort },
     cwd: null,
     brief: null,
     noMcp: false,
@@ -83,7 +91,7 @@ export function taskSubject(task: TurnRequestContext['task']): TurnSubject {
  * The tool limits (the guard and the all-tools hook) are built for Claude.
  */
 export function readOnlySubject(task: TurnRequestContext['task']): TurnSubject {
-  return { ...taskSubject(task), preference: null, client: 'claude', noMcp: true }
+  return { ...taskSubject(task), preference: null, client: 'claude', choice: { model: null, effort: null }, noMcp: true }
 }
 
 export type SpawnPlanParams = {
@@ -159,23 +167,35 @@ function preferenceOf(value: string | null): AccountClient | null {
 
 export async function runTurnOnPool(deps: TurnRunnerDeps, context: TurnRequestContext): Promise<TurnResult> {
   // Bound here, where every turn passes, so no caller's subject can lift a read-only task's limits.
-  const subject = context.task.readOnly ? readOnlySubject(context.task) : (context.subject ?? taskSubject(context.task))
+  const own = context.task.readOnly ? readOnlySubject(context.task) : (context.subject ?? taskSubject(context.task))
+  // A model the thread asks for picks the client, over a team's own.
+  const wanted = own.choice?.model ?? null
+  const subject = wanted === null ? own : { ...own, client: modelClient(wanted) }
+  const noLogin = (name: string): TurnResult => ({ kind: 'no_account', wakeAtMs: null, reason: `No login could run ${name} just now. Write again to retry, or name another, like \`model: sonnet\` or \`model: default\`.` })
+  // A name the policy no longer places must not run on either client's default.
+  if (wanted !== null && subject.client === null) return noLogin(wanted)
+  const chosen = wanted !== null || (own.choice?.effort ?? null) !== null
   const pool = await deps.readAccounts()
   // The account holding the session goes first, so a resume stays possible.
   const ordered = orderForSubject(pool, subject)
   const owner = ordered.find((account) => account.key === subject.accountKey)
   const free = (account: Account): boolean => isFreeAccount(account.key, pool, deps.freeAccounts)
-  // The guard only covers Claude, so a free Codex login is never used.
-  const accounts = (owner ? [owner, ...ordered.filter((account) => account !== owner)] : ordered).filter((account) => account.client !== 'codex' || !free(account))
+  // The guard only covers Claude, so a free Codex login is never used; no free login can honour settings a thread asks for.
+  const accounts = (owner ? [owner, ...ordered.filter((account) => account !== owner)] : ordered).filter((account) => !(free(account) && (account.client === 'codex' || chosen)))
+  /** Logins that cannot run the asked model. */
+  const unable = new Set<string>()
   const notes: string[] = []
   const tried: string[] = []
 
   for (;;) {
     const choice = await chooseAccount(accounts, { cooldowns: deps.cooldowns, isCodexEligible: deps.isCodexEligible, exclude: tried })
     if (choice.kind === 'none') {
-      const when = choice.wakeAtMs === null ? 'no account is usable' : `the next account frees up at ${new Date(choice.wakeAtMs).toISOString()}`
+      // From every login, the ones blocked in this run too, which chooseAccount leaves out.
+      const wakeAtMs = await earliestFree(deps.cooldowns, accounts.filter((account) => !unable.has(account.key)))
+      if (wakeAtMs === null && wanted !== null) return noLogin(wanted)
+      const when = wakeAtMs === null ? 'no account is usable' : `the next account frees up at ${new Date(wakeAtMs).toISOString()}`
       const which = subject.client === null ? 'agent account' : `${subject.client} login`
-      return { kind: 'no_account', wakeAtMs: choice.wakeAtMs, reason: `Every ${which} is cooling down or unavailable; ${when}. I will continue then.` }
+      return { kind: 'no_account', wakeAtMs, reason: `Every ${which} is cooling down or unavailable; ${when}. I will continue then.` }
     }
     const account = choice.account
     tried.push(account.key)
@@ -185,12 +205,20 @@ export async function runTurnOnPool(deps: TurnRunnerDeps, context: TurnRequestCo
 
     const result = await invokeOnce(deps, withSentSoFar(context), subject, account, free(account))
     if (result.outcome.kind === 'account_blocked') {
-      await deps.cooldowns.coolDown(account.key, Date.now() + COOLDOWN_MS[result.outcome.reason])
+      // A login that lacks the asked model is still fine for every other thread.
+      if (wanted !== null && result.outcome.reason === 'model_unsupported') unable.add(account.key)
+      else await deps.cooldowns.coolDown(account.key, Date.now() + COOLDOWN_MS[result.outcome.reason])
       notes.push(`${account.key} is blocked (${result.outcome.reason.replace('_', ' ')}); trying the next account.`)
       continue
     }
     return { kind: 'outcome', outcome: result.outcome, accountKey: account.key, runId: result.runId, notes }
   }
+}
+
+/** When the first of `accounts` that is cooling down frees up, or null when none is. */
+async function earliestFree(cooldowns: CooldownStore, accounts: readonly Account[]): Promise<number | null> {
+  const waits = (await Promise.all(accounts.map((account) => cooldowns.cooldownUntil(account.key)))).filter((until) => until !== null)
+  return waits.length === 0 ? null : Math.min(...waits)
 }
 
 /** A fallback account repeats what an earlier attempt was sent mid-turn, so those messages are not lost with it. */
@@ -232,6 +260,7 @@ async function invokeOnce(deps: TurnRunnerDeps, context: TurnRequestContext, sub
     if ('kind' in planned) {
       // Nothing ran; the messages stay pending and the scheduler retries (README, "Envs for Relay's sessions").
       await finishRun(deps.pool, run.id, 'cancel').catch(() => undefined)
+      if (planned.kind === 'model_unavailable') return { outcome: { kind: 'account_blocked', reason: 'model_unsupported', stderrTail: '' }, runId: run.id }
       return { outcome: { kind: 'not_started', envUnreadable: planned.reason }, runId: run.id }
     }
     plan = planned

@@ -17,6 +17,7 @@ import type { Logger } from '../obs/logger.js'
 import { parseAgentPreference } from './accounts.js'
 import { takeExtensionLines, type ChannelBrowser } from './extension-token.js'
 import { pendingFiles } from './files.js'
+import { parseChoice, type ChoiceAsk } from './model-choice.js'
 import { intakeMention, recordAgentPreference, type IntakeOutbox, type IntakeResult } from './store.js'
 
 const INTAKE_ATTEMPTS = 3
@@ -42,11 +43,10 @@ export type RouterDeps = {
   reminderFolder: (text: string) => string | undefined
   /** Tells the scheduler a task has new work. */
   wake: () => void
+  /** Whether the sender may set what only an owner sets. */
+  isOwner(workspaceId: string, principalId: string): Promise<boolean>
   /** Where a DM's extension values go: only the workspace owner's are kept, for the thread's workers. */
-  extension?: {
-    isOwner(workspaceId: string, principalId: string): Promise<boolean>
-    rememberDm(threadRef: string, browser: ChannelBrowser): void
-  }
+  rememberDm?: (threadRef: string, browser: ChannelBrowser) => void
   log: Logger
   sleep?: (ms: number) => Promise<void>
 }
@@ -68,15 +68,24 @@ export async function routeAutonomousEvent(
   // the scheduler renders it for the worker as untrusted data.
   const extension = takeExtensionLines(unwrapForAudit(event.text))
   const text = extension.text
-  // Remembered before intake: the scheduler may start the thread's worker as soon as the task is saved.
-  if (extension.found && event.ref.channel.startsWith('D') && deps.extension !== undefined) {
-    const owner = await deps.extension.isOwner(event.workspaceId, principalId).catch((error: unknown) => {
-      deps.log.warn({ err: error }, 'could not check who sent the extension values; they are not used')
-      return false
-    })
-    if (owner) deps.extension.rememberDm(thread.threadRef, extension.browser)
-  }
   const reminder = event.origin === 'reminder'
+  // Opening with a mention that is not Relay's speaks to that person.
+  const toSomeoneElse = !event.mentionsBot && /^\s*<@/.test(text)
+  // Model and effort count only in an owner's own words to Relay, never a reminder acting as one.
+  const asked = reminder || toSomeoneElse ? null : parseChoice(text)
+  const dmExtension = extension.found && event.ref.channel.startsWith('D') && deps.rememberDm !== undefined
+  // Unknown (the check failed) grants nothing.
+  const owner =
+    asked !== null || dmExtension
+      ? await deps.isOwner(event.workspaceId, principalId).catch((error: unknown) => {
+          deps.log.warn({ err: error }, 'could not check whether the sender is an owner; what only an owner sets is not used')
+          return undefined
+        })
+      : undefined
+  // Remembered before intake: the scheduler may start the thread's worker as soon as the task is saved.
+  if (dmExtension && owner === true) deps.rememberDm?.(thread.threadRef, extension.browser)
+  const ask: ChoiceAsk | undefined =
+    asked === null || owner === false ? undefined : owner === true ? asked : { refused: 'I could not check that you are an owner.' }
   const chatCwd = options.chatCwd ?? (reminder ? deps.reminderFolder(text) : deps.chatFolder(text))
   if (chatCwd === undefined) {
     await deps.outbox.enqueue({ kind: 'post', ref: thread.replyRef, text: REMINDER_NO_FOLDER_TEXT }, event.workspaceId)
@@ -108,6 +117,7 @@ export async function routeAutonomousEvent(
     // A folder decided before routing (the channel's) wins over the message's.
     chatCwd,
     ...(reminder ? { readOnly: true } : {}),
+    ...(ask !== undefined ? { settings: { ask, outbox: deps.outbox } } : {}),
   })
   if (result.kind === 'not_autonomous') return 'not_autonomous'
   if (result.kind === 'appended' && result.duplicate) return 'handled'

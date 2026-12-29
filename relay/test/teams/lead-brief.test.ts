@@ -44,6 +44,8 @@ describe("the lead's turn", () => {
     await pool.query(`UPDATE team_members SET client = 'codex', model = 'gpt-6' WHERE team_id = $1 AND is_lead`, [fixture.teamId])
     const before = await leadTurnSubject(pool, fixture.task)
     expect(before).toMatchObject({ client: 'codex', model: 'gpt-6', noMcp: false, cwd: null })
+    // The thread's own choice travels with the lead, and the turn runner puts it over the lead's.
+    expect(before.choice).toEqual(taskSubject(fixture.task).choice)
     expect(before.brief?.startsWith(WORKER_BRIEF)).toBe(true)
     expect(before.brief).toContain('You lead this project\'s team: Web. You are Maya (Lead).')
     expect(before.brief).toContain('- Theo: Developer')

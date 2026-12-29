@@ -13,21 +13,24 @@ import { promisify } from 'node:util'
 export const CLAUDE_CHEAPEST = ['--model', 'haiku', '--effort', 'low'] as const
 export const CLAUDE_ORDINARY = ['--model', 'sonnet', '--effort', 'medium'] as const
 
-const RESOLVER = join(homedir(), '.agents', 'skills', 'model-budget', 'scripts', 'models.py')
+/** The model policy and its resolver, found from the home folder so src/ and dist/ read the same ones. */
+const SKILL = join(homedir(), '.agents', 'skills', 'model-budget')
+export const MODEL_POLICY = join(SKILL, 'policy.json')
+const RESOLVER = join(SKILL, 'scripts', 'models.py')
 
-export type CodexTier = 'small' | 'middle'
-export type CodexModel = (tier: CodexTier, loginEnv: Readonly<Record<string, string>>) => Promise<string | undefined>
+/** `wanted` is a tier or a family name, as `models.py resolve` takes. */
+export type CodexModel = (wanted: string, loginEnv: Readonly<Record<string, string>>) => Promise<string | undefined>
 
 /**
- * The newest Codex model of a tier on this login. `undefined` when it cannot
- * be told: the login's own default then stands, which install.py keeps on the
- * middle family.
+ * The newest Codex model of a tier or family on this login. `undefined` when
+ * it cannot be told: for the ordinary tier the login's own default then stands,
+ * which install.py keeps on the middle family.
  */
-export const codexModel: CodexModel = async (tier, loginEnv) => {
+export const codexModel: CodexModel = async (wanted, loginEnv) => {
   const env: NodeJS.ProcessEnv = { ...process.env }
   delete env.CODEX_HOME
   try {
-    const { stdout } = await promisify(execFile)('python3', [RESOLVER, 'resolve', 'codex', tier], { encoding: 'utf8', timeout: 45_000, env: { ...env, ...loginEnv } })
+    const { stdout } = await promisify(execFile)('python3', [RESOLVER, 'resolve', 'codex', wanted], { encoding: 'utf8', timeout: 45_000, env: { ...env, ...loginEnv } })
     return stdout.trim() || undefined
   } catch {
     return undefined

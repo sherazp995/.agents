@@ -12,6 +12,7 @@
 
 import { taskRunsHereSql, type Placement } from '../failover/ownership.js'
 import type { Pool, PoolClient } from 'pg'
+import { choiceConfirmation, choiceRefusal, mergeChoice, type ChoiceAsk, type ThreadChoice } from './model-choice.js'
 import type { ChatAction, ChatRef } from '../chat/contract.js'
 import { insertActiveSession, toSession, type FindOrCreateSessionParams, type Session, type SessionRow } from '../sessions/store.js'
 import { noteNewInput } from '../tasks/status-store.js'
@@ -43,6 +44,8 @@ export type TaskEvent = {
   standing?: string
   /** Replies that were waiting in that thread when this one arrived. */
   earlier?: string[]
+  /** It changed the thread's model or effort, so it waits for a run started with them. */
+  newSettings?: true
 }
 
 export type TaskFile = {
@@ -64,6 +67,9 @@ export type AutonomousTask = {
   phase: AutonomousPhase
   cancelRequestedAt: Date | null
   agentPreference: string | null
+  /** The model and effort an owner asked for in the thread; null runs on Relay's own. */
+  agentModel: string | null
+  agentEffort: string | null
   accountKey: string | null
   engineSessionId: string | null
   /** The Claude Code chat this task took over (see migration 0025), and its folder. */
@@ -95,6 +101,8 @@ type TaskRow = {
   phase: AutonomousPhase
   cancel_requested_at: Date | null
   agent_preference: string | null
+  agent_model: string | null
+  agent_effort: string | null
   account_key: string | null
   engine_session_id: string | null
   chat_session_id: string | null
@@ -122,6 +130,8 @@ function toTask(row: TaskRow): AutonomousTask {
     phase: row.phase,
     cancelRequestedAt: row.cancel_requested_at,
     agentPreference: row.agent_preference,
+    agentModel: row.agent_model,
+    agentEffort: row.agent_effort,
     accountKey: row.account_key,
     engineSessionId: row.engine_session_id,
     chatSessionId: row.chat_session_id,
@@ -158,6 +168,8 @@ export type IntakeMentionParams = FindOrCreateSessionParams & {
   chatCwd?: string
   /** A Slackbot reminder: it only ever creates a new read-only task, never joins or adopts an existing session. */
   readOnly?: boolean
+  /** The settings an owner's message asks for, and where the thread's answer is queued. */
+  settings?: { ask: ChoiceAsk; outbox: IntakeOutbox }
 }
 
 type TakenOverChat = { sessionId: string; cwd: string }
@@ -181,15 +193,17 @@ export type IntakeResult =
 export async function intakeMention(pool: Pool, params: IntakeMentionParams): Promise<IntakeResult> {
   return inTransaction(pool, async (client) => {
     const createTask = async (session: Session, chat: TakenOverChat | null = null, chatCwd: string | null = null): Promise<IntakeResult> => {
+      const settings = await settingsFor(client, session.id, params)
       const { rows } = await client.query<TaskRow>(
         `INSERT INTO autonomous_tasks (workspace_id, session_id, requester_principal_id, pending_events, files, seen_event_ids, next_wakeup_at,
                                        chat_session_id, chat_cwd, engine_session_id, read_only)
          VALUES ($1, $2, $3, $4, $5, ARRAY[$6], now(), $7, $8, $7, $9)
          RETURNING *`,
-        [params.workspaceId, session.id, params.principalId, JSON.stringify([params.event]), JSON.stringify(params.files), params.event.id, chat?.sessionId ?? null, chat?.cwd ?? chatCwd ?? params.chatCwd ?? null, params.readOnly === true],
+        [params.workspaceId, session.id, params.principalId, JSON.stringify([settings.event]), JSON.stringify(params.files), params.event.id, chat?.sessionId ?? null, chat?.cwd ?? chatCwd ?? params.chatCwd ?? null, params.readOnly === true],
       )
       await noteNewInput(client, session.id, params.event.text)
-      return { kind: 'created', task: toTask(requireRow(rows[0])), session }
+      const task = await settings.save(toTask(requireRow(rows[0])))
+      return { kind: 'created', task, session }
     }
 
     const session = await insertActiveSession(client, params, 'autonomous')
@@ -237,9 +251,58 @@ export async function intakeMention(pool: Pool, params: IntakeMentionParams): Pr
       }
     }
 
-    const appended = await appendEventInTransaction(client, active.id, params.event, params.files)
-    return { kind: 'appended', task: appended.task, duplicate: appended.duplicate }
+    const settings = await settingsFor(client, active.id, params)
+    const appended = await appendEventInTransaction(client, active.id, settings.event, params.files)
+    const task = appended.duplicate ? appended.task : await settings.save(appended.task)
+    return { kind: 'appended', task, duplicate: appended.duplicate }
   })
+}
+
+type Settings = {
+  /** The message to keep, marked when it changes the settings. */
+  event: TaskEvent
+  /** Writes the settings and queues the thread's answer, once the message is kept. */
+  save(task: AutonomousTask): Promise<AutonomousTask>
+}
+
+/**
+ * What a message's settings come to for this session's task, read under a row
+ * lock. An ended or stopping task takes none and is answered by the router; a
+ * reminder's read-only one never takes any.
+ */
+async function settingsFor(client: PoolClient, sessionId: string, params: IntakeMentionParams): Promise<Settings> {
+  const asked = params.settings
+  const unchanged: Settings = { event: params.event, save: async (task) => task }
+  if (asked === undefined) return unchanged
+  const { rows } = await client.query<TaskRow>('SELECT * FROM autonomous_tasks WHERE session_id = $1 FOR UPDATE', [sessionId])
+  const current = rows[0] ? toTask(rows[0]) : undefined
+  // An ended task has a cancel time too.
+  if (current !== undefined && current.cancelRequestedAt !== null) return unchanged
+  const answer = async (text: string): Promise<void> => {
+    await asked.outbox.enqueue({ kind: 'post', ref: params.replyRef, text }, params.workspaceId, client)
+  }
+  const refuse = (reason: string): Settings => ({
+    ...unchanged,
+    save: async (task) => {
+      await answer(choiceRefusal(reason))
+      return task
+    },
+  })
+  if (current?.readOnly === true) return refuse('a reminder task always runs on Relay\'s own settings.')
+  if ('refused' in asked.ask) return refuse(asked.ask.refused)
+  const before: ThreadChoice = { model: current?.agentModel ?? null, effort: current?.agentEffort ?? null }
+  const merged = mergeChoice(before, asked.ask.change)
+  if ('refused' in merged) return refuse(merged.refused)
+  const { choice } = merged
+  const changed = choice.model !== before.model || choice.effort !== before.effort
+  return {
+    event: changed ? { ...params.event, newSettings: true } : params.event,
+    save: async (task) => {
+      await client.query('UPDATE autonomous_tasks SET agent_model = $2, agent_effort = $3 WHERE id = $1', [task.id, choice.model, choice.effort])
+      await answer(choiceConfirmation(choice))
+      return { ...task, agentModel: choice.model, agentEffort: choice.effort }
+    },
+  }
 }
 
 async function appendEventInTransaction(
@@ -435,15 +498,16 @@ export async function clearWorker(pool: Pool, taskId: string, pgid: number, host
 }
 
 /**
- * A step that runs no turn (it asked the thread for a folder): sleeps until
- * the next message, keeping a wakeup set after `dueAt` like consumeTurnInput.
+ * A step that runs no turn (it asked the thread for a folder, or found no
+ * login): sleeps until the next message or `wakeAt`, keeping a wakeup set
+ * after `dueAt` like consumeTurnInput.
  */
-export async function parkTask(pool: Pool | PoolClient, lease: Lease, dueAt: Date | null): Promise<boolean> {
+export async function parkTask(pool: Pool | PoolClient, lease: Lease, dueAt: Date | null, wakeAt: Date | null = null): Promise<boolean> {
   const { rowCount } = await pool.query(
     `UPDATE autonomous_tasks
-     SET next_wakeup_at = CASE WHEN next_wakeup_at >= $4::timestamptz + interval '1 millisecond' THEN next_wakeup_at ELSE NULL END, updated_at = now()
+     SET next_wakeup_at = CASE WHEN next_wakeup_at >= $4::timestamptz + interval '1 millisecond' THEN next_wakeup_at ELSE $5::timestamptz END, updated_at = now()
      WHERE id = $1 AND lease_owner = $2 AND lease_generation = $3`,
-    [lease.taskId, lease.owner, lease.generation, dueAt ?? new Date(0)],
+    [lease.taskId, lease.owner, lease.generation, dueAt ?? new Date(0), wakeAt],
   )
   return rowCount === 1
 }

@@ -281,11 +281,61 @@ describe('turn runner', () => {
 
   it("binds a reminder's read-only task to Claude with no MCP servers, even when a project lead's subject would pick Codex", async () => {
     const ctx = await context()
-    const readOnly = { ...ctx, task: { ...ctx.task, readOnly: true }, subject: { ...taskSubject(ctx.task), client: 'codex' as const, noMcp: false, brief: 'You lead the team.' } }
+    const readOnly = { ...ctx, task: { ...ctx.task, readOnly: true, agentModel: 'astra' }, subject: { ...taskSubject(ctx.task), client: 'codex' as const, noMcp: false, brief: 'You lead the team.' } }
     const { d, plans } = deps([() => REPLY])
 
     await runTurnOnPool(d, readOnly)
 
     expect(plans.map((plan) => [plan.account.client, plan.subject.client, plan.subject.noMcp, plan.subject.brief])).toEqual([['claude', 'claude', true, null]])
+    expect(plans[0]?.subject.choice).toEqual({ model: null, effort: null })
+  })
+
+  describe("a thread's own model and effort", () => {
+    const CLAUDE2: Account = { key: 'claude2', client: 'claude', configDir: '/h/.claude2', env: {} }
+    const BLOCKED = (reason: 'usage_limit' | 'model_unsupported') => () => ({ kind: 'account_blocked' as const, reason, stderrTail: '' })
+    const asking = (ctx: TurnRequestContext, model: string | null, effort: string | null = null) => ({ ...taskSubject(ctx.task), choice: { model, effort } })
+
+    it("picks the asked model's client, over a team lead's own", async () => {
+      const ctx = await context()
+      const { d } = deps([() => REPLY])
+
+      const result = await runTurnOnPool(d, { ...ctx, subject: { ...asking(ctx, 'opus'), client: 'codex', model: 'gpt-6' } })
+
+      expect(result).toMatchObject({ kind: 'outcome', accountKey: 'claude' })
+    })
+
+    it('waits for the first of every login to free up, the ones blocked in this run too', async () => {
+      const ctx = await context()
+      const cooldowns = memoryCooldowns()
+      cooldowns.cooling.set('claude2', Date.now() + 3 * 60 * 60_000)
+      const { d } = deps([BLOCKED('usage_limit')], { readAccounts: async () => [CLAUDE, CLAUDE2, CODEX], cooldowns })
+
+      const result = await runTurnOnPool(d, { ...ctx, subject: asking(ctx, 'opus') })
+
+      expect(result).toMatchObject({ kind: 'no_account', wakeAtMs: cooldowns.cooling.get('claude'), reason: expect.stringContaining('Every claude login') })
+    })
+
+    it('passes over a login that cannot run it, cools none down, and says so when none can', async () => {
+      const ctx = await context()
+      const { d, requests } = deps([BLOCKED('model_unsupported')], {
+        async spawnPlan(params) {
+          return params.account.key === 'codex1' ? { kind: 'model_unavailable' } : { bin: 'x', args: [], cwd: '/', env: {} }
+        },
+        readAccounts: async () => [CODEX, { ...CODEX, key: 'codex2' }],
+      })
+
+      const result = await runTurnOnPool(d, { ...ctx, subject: asking(ctx, 'astra') })
+
+      expect(result).toMatchObject({ kind: 'no_account', wakeAtMs: null, reason: expect.stringContaining('No login could run astra just now. Write again to retry') })
+      expect(requests.map((request) => request.account.key)).toEqual(['codex2'])
+      expect([await d.cooldowns.cooldownUntil('codex1'), await d.cooldowns.cooldownUntil('codex2')]).toEqual([null, null])
+    })
+
+    it('skips a free login, which cannot honour settings', async () => {
+      const ctx = await context()
+      const { d } = deps([() => REPLY], { readAccounts: async () => [CLAUDE, CLAUDE2], freeAccounts: ['claude'] })
+
+      expect(await runTurnOnPool(d, { ...ctx, subject: asking(ctx, null, 'high') })).toMatchObject({ kind: 'outcome', accountKey: 'claude2' })
+    })
   })
 })

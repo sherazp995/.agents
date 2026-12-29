@@ -399,7 +399,7 @@ describe('autonomous scheduler', () => {
     await attachSessionToEngineChat(pool, id, randomUUID(), '/p')
     await shareSession(pool, id, decider)
 
-    const router: RouterDeps = { pool, outbox: { enqueue: async () => 'queued' }, chatFolder: () => '/p', reminderFolder: () => undefined, wake: () => undefined, log: createLogger('fatal') }
+    const router: RouterDeps = { pool, outbox: { enqueue: async () => 'queued' }, chatFolder: () => '/p', reminderFolder: () => undefined, wake: () => undefined, isOwner: async () => false, log: createLogger('fatal') }
     let open = false
     const inThread = async (principalId: string, text: string): Promise<void> => {
       const message = `${Date.now()}.${Math.floor(Math.random() * 1_000_000)}`

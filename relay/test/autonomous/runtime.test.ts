@@ -11,7 +11,7 @@ const CLAUDE: Account = { key: 'claude', client: 'claude', configDir: null, env:
 const CODEX: Account = { key: 'codex', client: 'codex', configDir: null, env: {} }
 const SETUP = { claudeBin: '/bin/claude', codexBin: '/bin/codex', hookCommand: 'hook', hookUrl: 'http://127.0.0.1:1', codexModel: async () => 'gpt-9-sol' }
 
-const task = { id: 't', chatCwd: '/work/web', engineSessionId: 's1', accountKey: 'claude', chatSessionId: null, agentPreference: null } as unknown as AutonomousTask
+const task = { id: 't', chatCwd: '/work/web', engineSessionId: 's1', accountKey: 'claude', chatSessionId: null, agentPreference: null, agentModel: null, agentEffort: null } as unknown as AutonomousTask
 
 function params(account: Account, subject = taskSubject(task)): SpawnPlanParams {
   return { context: { task, lease: { taskId: 't', owner: 'o', generation: 1 }, prompt: 'hello', signal: new AbortController().signal, recordWorker: async () => true }, subject, account, hookToken: 'tok', resume: 's1' }
@@ -101,6 +101,36 @@ describe("the spawn plan and the session's envs", () => {
   it('refuses the turn when a stored env cannot be read', async () => {
     const plan = await planTurnWithEnv(SETUP, fakeEnvs({ kind: 'unreadable', reason: 'cannot read TOKEN' }), 'C1:1.1', params(CLAUDE))
     expect(plan).toEqual({ kind: 'env_unreadable', reason: 'cannot read TOKEN' })
+  })
+})
+
+describe("the spawn plan with a thread's own model and effort", () => {
+  const asking = (model: string | null, effort: string | null) => ({ ...taskSubject(task), choice: { model, effort } })
+  const resolving = { ...SETUP, codexModel: async (wanted: string) => (wanted === 'astra' ? 'gpt-9-astra' : wanted === 'middle' ? 'gpt-9-sol' : undefined) }
+
+  async function args(account: Account, subject: TurnSubject, resume: string | undefined): Promise<string> {
+    const plan = await planTurnWithEnv(resolving, { forSession: async () => ({ kind: 'ready', env: {} }), forget: () => undefined }, 'C1:1.1', { ...params(account, subject), resume })
+    return 'kind' in plan ? plan.kind : plan.args.join(' ')
+  }
+
+  it.each(['s1', undefined])('passes both to Claude and to Codex, resumed or new (%s)', async (resume) => {
+    expect(await args(CLAUDE, asking('opus', 'high'), resume)).toContain('--model opus --effort high')
+
+    const codex = await args(CODEX, asking('astra', 'low'), resume)
+    expect(codex).toContain('model_reasoning_effort="low"')
+    expect(codex).toContain('-m gpt-9-astra')
+    expect(codex).not.toContain('-m astra')
+  })
+
+  it('keeps what was not asked: the default model for an effort, the default effort for a full name', async () => {
+    expect(await args(CLAUDE, asking(null, 'low'), 's1')).toContain('--model sonnet --effort low')
+    expect(await args(CODEX, asking(null, 'high'), 's1')).toContain('-m gpt-9-sol')
+    expect(await args(CODEX, asking('gpt-9-luna', null), 's1')).toContain('-c model_reasoning_effort="medium" -m gpt-9-luna')
+    expect(await args(CODEX, { ...asking(null, 'high'), model: 'gpt-9-team' }, 's1')).toContain('-m gpt-9-team')
+  })
+
+  it("never runs a login's default for a family it cannot name", async () => {
+    expect(await args(CODEX, asking('luna', null), 's1')).toBe('model_unavailable')
   })
 })
 
