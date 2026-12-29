@@ -9,6 +9,7 @@ import { readAccountPool, RedisCooldownStore } from './autonomous/accounts.js'
 import { codexVersion, isProvenEligible, readCodexEligibility } from './autonomous/codex-probe.js'
 import { closeRedis, createRedis, waitForReady } from './redis/client.js'
 import { runLiveWho } from './cli/live-who.js'
+import { registerBoardCommands } from './cli/board.js'
 import { notifyReport, runNotify } from './cli/notify.js'
 import { runUi } from './cli/ui.js'
 import { registerTeamCommands } from './cli/team.js'
@@ -480,10 +481,13 @@ program
   .option('--ask <person>', 'the person who decides in the thread; they are mentioned')
   .option('--workspace-id <uuid>', 'the workspace, when more than one Slack workspace exists')
   .option('--no-attach', 'do not route replies back to the Claude Code chat running this command')
+  .option('--thread <id>', 'reply in this thread of --channel; needs --no-attach')
+  .option('--show-thread', 'wait for the send and print the thread id, for later --thread replies')
+  .option('--mention-me', 'mention the laptop owner in the message')
   .option('--file <path>', 'a file to post in the thread, such as a .md plan to review (up to 100 MB)')
   .option('--peer <name [ref]>', 'this chat exactly as ListAgents names it, e.g. "agents-39 [a1a227]", so replies reach it even when other chats share the folder')
   .option('-c, --config <path>', 'runtime config path', defaultConfigPath())
-  .action(async (text: string | undefined, options: { to?: string; channel?: string; ask?: string; workspaceId?: string; attach: boolean; peer?: string; file?: string; config: string }) => {
+  .action(async (text: string | undefined, options: { to?: string; channel?: string; ask?: string; workspaceId?: string; attach: boolean; peer?: string; file?: string; thread?: string; showThread?: boolean; mentionMe?: boolean; config: string }) => {
     const config = loadRelayConfig(options.config)
     const pool = createPool(await resolveOperatorDatabaseUrl(config, createSecretProvider(config)))
     try {
@@ -499,6 +503,9 @@ program
         ...(options.workspaceId ? { workspaceId: options.workspaceId } : {}),
         ...(chatId ? { attach: { engineSessionId: chatId, cwd: process.cwd(), ...(options.peer ? { peer: options.peer } : {}), ...(config.failover ? { host: config.failover.host } : {}) } } : {}),
         ...(options.file ? { file: options.file } : {}),
+        ...(options.thread ? { thread: options.thread } : {}),
+        ...(options.showThread ? { showThread: true } : {}),
+        ...(options.mentionMe ? { mentionOwner: true } : {}),
       })
       process.stdout.write(`${notifyReport(sent, { fromChat: chatId !== undefined, file: options.file !== undefined })}\n`)
     } catch (error) {
@@ -542,6 +549,7 @@ program
 
 registerTeamCommands(program)
 registerTasksCommands(program, withWorkspacePool, defaultConfigPath())
+registerBoardCommands(program, defaultConfigPath())
 
 const reposCommand = program.command('repos').description('Manage the repositories Relay may work in (config/repos.yaml)')
 

@@ -1,5 +1,6 @@
 /**
- * Every page request leaves an audit entry (FR-AUD-1). A change and the
+ * Every page request leaves an audit entry (FR-AUD-1), except the Tasks
+ * board reloading itself, which no person asked for. A change and the
  * entry that records it commit in one transaction, so there is never a
  * change with no record or a record of a change that did not happen.
  * Details never hold a token, cookie or CSRF value: callers pass only the

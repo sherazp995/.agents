@@ -70,6 +70,26 @@ describe('relay notify', () => {
     return rows.map((row) => row.action)
   }
 
+  it('replies in a channel thread with the owner mentioned, and prints a thread id for later replies', async () => {
+    const { workspaceId, operator } = await setup()
+    const owner = `U_${randomUUID()}`
+    await provisionPrincipal(pool, workspaceId, 'slack', owner, 'Owner', ['owner'])
+    await addChannel(workspaceId, 'C_RUN', 'run', [owner, operator])
+    const run = { workspaceId, channel: 'run', ownerDm: owner }
+
+    const first = await sentAs(workspaceId, 'C_RUN', '111.000100', () => runNotify(pool, { ...run, text: 'header', showThread: true }))
+    expect(first.thread).toBe('111.000100')
+    expect(notifyReport(first, { fromChat: false, file: false })).toContain('\nthread: 111.000100')
+
+    const reply = await sentAs(workspaceId, 'C_RUN', '222.000200', () => runNotify(pool, { ...run, text: 'question', thread: '111.000100', mentionOwner: true, showThread: true }))
+    expect(reply.thread).toBe('111.000100')
+    expect((await queued(workspaceId)).at(-1)).toMatchObject({ ref: { channel: 'C_RUN', thread: '111.000100' }, text: `<@${owner}> question` })
+
+    await expect(runNotify(pool, { workspaceId, text: 'x', thread: '111.000100' })).rejects.toThrow(/--channel/)
+    await expect(runNotify(pool, { ...run, text: 'x', thread: 'not-an-id' })).rejects.toThrow(/--thread takes/)
+    await expect(runNotify(pool, { ...run, text: 'x', thread: '111.000100', attach: { engineSessionId: 'e', cwd: '/x' } })).rejects.toThrow(/--no-attach/)
+  })
+
   it('sends a plain message to the laptop owner only, never to every owner', async () => {
     const { workspaceId, operator } = await setup()
     await provisionPrincipal(pool, workspaceId, 'slack', `U_${randomUUID()}`, 'Second owner', ['owner'])

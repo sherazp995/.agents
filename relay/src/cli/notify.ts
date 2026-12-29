@@ -10,7 +10,7 @@
  * anyone but the owner is shared (src/live/shared-thread.ts).
  */
 
-import type { Pool } from 'pg'
+import type { Pool, PoolClient } from 'pg'
 import { composeThreadRef } from '../chat/slack/events.js'
 import { scrubSecrets } from '../secrets/scrubber.js'
 import { claimLiveControl } from '../live/control.js'
@@ -47,6 +47,12 @@ export type NotifyParams = {
   attach?: { engineSessionId: string; cwd: string; peer?: string; host?: string }
   /** A file to post in the thread once the message is sent, such as a plan to review. */
   file?: string
+  /** Replies in this thread of `channel` instead of starting a message; without `attach` or `ask`. */
+  thread?: string
+  /** Mentions the laptop owner, so a reply in a thread still reaches them. */
+  mentionOwner?: boolean
+  /** Waits for the send and reports the thread's id, for later replies with `thread`. */
+  showThread?: boolean
   sendWaitMs?: number
 }
 
@@ -58,6 +64,8 @@ export type NotifyResult = {
   sent: boolean
   attached: boolean
   fileQueued: boolean
+  /** The thread's id, when asked for with `showThread` and the message was sent in time. */
+  thread?: string
   /** Set on a shared thread: who decides there besides the owner, and who overrules. */
   shared?: { decider: string | null; owner: string }
 }
@@ -79,27 +87,36 @@ export async function runNotify(pool: Pool, params: NotifyParams): Promise<Notif
   if (text === '') throw new NotifyError('Nothing to send: the message is empty.')
   if (text.length > NOTIFY_MAX_CHARS) throw new NotifyError(`Keep it short: the message is ${text.length} characters, and the limit is ${NOTIFY_MAX_CHARS}.`)
 
+  if (params.thread !== undefined) {
+    if (params.channel === undefined) throw new NotifyError('--thread needs --channel.')
+    if (params.attach !== undefined || params.ask !== undefined) throw new NotifyError('A reply in a thread is not linked to a chat: use --thread with --no-attach, without --ask.')
+    if (!/^\d+\.\d+$/.test(params.thread)) throw new NotifyError('--thread takes the id that --show-thread printed, such as 1712345678.000100.')
+  }
   // Read before anything is queued, so a bad path sends nothing.
   const file = params.file !== undefined ? await readUploadFile(params.file).catch((error: Error) => { throw new NotifyError(error.message) }) : undefined
   const workspaceId = params.workspaceId ?? (await slackWorkspaceId(pool))
   const plan = await planMessage(pool, workspaceId, params)
 
   const mention = plan.decider === null ? '' : `<@${plan.decider.userId}> `
-  const body = plan.shared ? `${mention}${text}\n\nReply in this thread.` : text
-  const outboxId = await queuePost(pool, workspaceId, plan.target, body)
+  const me = params.mentionOwner === true ? `<@${(await ownerPerson(pool, workspaceId, params.ownerDm)).userId}> ` : ''
+  const body = plan.shared ? `${mention}${text}\n\nReply in this thread.` : `${me}${text}`
+  const outboxId = await queuePost(pool, workspaceId, plan.target, body, params.thread)
   // Both the attachment and the file need the message's real channel and ts, which only the send names.
-  const waits = params.attach !== undefined || file !== undefined
+  const waits = params.attach !== undefined || file !== undefined || params.showThread === true
   const waitMs = params.sendWaitMs ?? SEND_WAIT_MS
   // A shared thread is never sent without its chat: others' replies would start tasks of their own.
   const sent = !waits ? null : plan.shared ? await sentOrCancelled(pool, outboxId, waitMs) : await waitForSent(pool, outboxId, waitMs)
   const attached = sent !== null && params.attach !== undefined && (await attachPlanned(pool, workspaceId, plan, sent, params.attach))
-  if (sent !== null && file !== undefined) await queueUpload(pool, workspaceId, { channel: sent.channel, thread: sent.message }, file)
+  // A reply's own id is not its thread's.
+  const thread = params.thread ?? sent?.message
+  if (sent !== null && thread !== undefined && file !== undefined) await queueUpload(pool, workspaceId, { channel: sent.channel, thread }, file)
   return {
     target: plan.target,
     label: plan.label,
     sent: !waits || sent !== null,
     attached,
     fileQueued: sent !== null && file !== undefined,
+    ...(params.showThread === true && sent !== null && thread !== undefined ? { thread } : {}),
     ...(plan.shared && plan.owner !== null ? { shared: sharedPeople(plan, plan.owner) } : {}),
   }
 }
@@ -112,7 +129,7 @@ function sharedPeople(plan: Plan, owner: Person): { decider: string | null; owne
 /** What the command prints. On a shared thread these lines are the chat's own record of who decides there. */
 export function notifyReport(result: NotifyResult, options: { fromChat: boolean; file: boolean }): string {
   const fileNote = options.file ? (result.fileQueued ? ' The file follows in the thread.' : ' The file was not sent: the message did not go out in time.') : ''
-  if (!options.fromChat) return `Queued for ${result.label}.${fileNote}`
+  if (!options.fromChat) return `Queued for ${result.label}.${fileNote}${result.thread === undefined ? '' : `\nthread: ${result.thread}`}`
   if (result.shared === undefined) {
     return `${result.attached ? `Sent to ${result.label}; replies come back to this chat` : `Queued for ${result.label}, not yet sent; a reply will start an autonomous task`}.${fileNote}`
   }
@@ -152,7 +169,7 @@ async function planMessage(pool: Pool, workspaceId: string, params: NotifyParams
   return { target: person.userId, label: person.name, owner, decider, shared: person.userId !== owner.userId }
 }
 
-async function ownerPerson(pool: Pool, workspaceId: string, configured: string | undefined): Promise<Person> {
+export async function ownerPerson(pool: Pool, workspaceId: string, configured: string | undefined): Promise<Person> {
   const userId = await laptopOwner(pool, workspaceId, configured)
   if (!(await platformUserIsOwner(pool, workspaceId, PLATFORM, userId))) {
     throw new NotifyError(`launcher.dm_to names ${userId}, who is not an owner of this Relay; set it to your Slack user id in config/relay.local.yaml.`)
@@ -244,10 +261,11 @@ export async function laptopOwner(pool: Pool, workspaceId: string, configured: s
   )
 }
 
-async function queuePost(pool: Pool, workspaceId: string, channel: string, text: string): Promise<string> {
-  const { rows } = await pool.query<{ id: string }>(
+/** Queues one post for the daemon to send, inside the caller's transaction when given its client. */
+export async function queuePost(db: Pool | PoolClient, workspaceId: string, channel: string, text: string, thread?: string, markdown = true): Promise<string> {
+  const { rows } = await db.query<{ id: string }>(
     `INSERT INTO outbox (workspace_id, adapter, action, next_attempt_at) VALUES ($1, $2, $3, now()) RETURNING id`,
-    [workspaceId, PLATFORM, { kind: 'post', ref: { channel }, text, markdown: true }],
+    [workspaceId, PLATFORM, { kind: 'post', ref: { channel, ...(thread === undefined ? {} : { thread }) }, text, ...(markdown ? { markdown: true } : {}) }],
   )
   return rows[0]?.id ?? ''
 }

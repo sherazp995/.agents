@@ -59,13 +59,17 @@ export async function redeemLoginLink(pool: Pool, token: string, now: Date = new
   return { cookie, session: { workspaceId: link.workspace_id, principalId: link.principal_id, csrf } }
 }
 
-/** The live session for this cookie, extending its idle time; undefined when expired, unknown or no longer an owner's. */
-export async function loadSession(pool: Pool, cookie: string, now: Date = new Date()): Promise<Session | undefined> {
+/**
+ * The live session for this cookie, extending its idle time; undefined when
+ * expired, unknown or no longer an owner's. A page reloading itself passes
+ * `extend` false: nobody is there, so it must not keep the session alive.
+ */
+export async function loadSession(pool: Pool, cookie: string, now: Date = new Date(), extend = true): Promise<Session | undefined> {
   const { rows } = await pool.query<{ workspace_id: string; principal_id: string; csrf_token: string }>(
-    `UPDATE web_sessions SET last_seen_at = $2, idle_expires_at = LEAST($3::timestamptz, absolute_expires_at)
+    `UPDATE web_sessions SET last_seen_at = $2, idle_expires_at = CASE WHEN $4 THEN LEAST($3::timestamptz, absolute_expires_at) ELSE idle_expires_at END
      WHERE id_hash = $1 AND idle_expires_at > $2 AND absolute_expires_at > $2
      RETURNING workspace_id, principal_id, csrf_token`,
-    [hashToken(cookie), now, new Date(now.getTime() + SESSION_IDLE_MS)],
+    [hashToken(cookie), now, new Date(now.getTime() + SESSION_IDLE_MS), extend],
   )
   const row = rows[0]
   if (row === undefined) return undefined

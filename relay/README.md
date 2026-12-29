@@ -625,6 +625,11 @@ do the same job as plain messages, in a DM or after a mention:
 - `direct [directory] [message]` starts a plain Claude Code session in that
   message's thread, for example `@Relay direct ~/project fix the build`.
 
+A program that reports a lot can keep it in one thread:
+`relay notify --no-attach --channel <channel> --show-thread "..."` prints
+`thread: <id>`, and `--thread <id>` replies there. Add `--mention-me` so a
+reply in a thread still reaches you.
+
 ### Who is who
 
 Relay keeps its own list, in its database, of the channels it is in, their
@@ -942,6 +947,87 @@ turn.
   (and marked "written by Relay"), or from the Slack card when the
   proposal adds no new persona. An approval is refused if the team, its
   repos or a persona's text changed since Relay proposed.
+
+### Task boards
+
+The **Tasks** page of `relay ui` shows boards: cards in columns by where they
+stand, reloaded every 30 seconds, with To do, Done and Handed back one click
+away. A column shows three cards and links to the rest, except **Needs you**
+and **Ready for you**, which show all. Its own reloads are not logged and do
+not keep you signed in. Each card has its own page with its facts, sub-tasks
+and the task it is part of. A board holds cards from one or more sources (a
+program, a tracker, your own cards), and each source changes only its own.
+
+No card is deleted. **Search all cards** filters every one, finished too, by
+words, board, source, column and the day it last changed, newest change first.
+**Columns** on a board renames its eight columns, orders them and shows each on
+the board or only as a link; Needs you and Ready for you always show. The
+layout is kept in Relay's database, so both laptops show the same one. The
+commands keep the fixed ids below.
+
+A project says where its tasks come from in its own `BOARD.md`, which the
+`board` skill (`skills/board/SKILL.md`) reads: any chat can then sync the
+board, take a card, or make a task out of a thread. Relay itself holds no
+project settings.
+
+Your own cards, and taking one:
+
+```bash
+relay board add --board work 'Write the notes' --link https://example.test/notes --fact 'Due=Friday'
+relay board move --board work 1 done          # your own cards only
+relay board list --board work                 # open cards; --column done shows the newest 50
+relay board show --board work 1
+relay board take --board work 42              # shows under Working; another chat is refused
+                                              # (--as <name> outside a Claude or Codex chat)
+relay board release --board work 42
+```
+
+`--alert <channel>` on `put`, `add` and `move` posts one message there when
+cards newly need you, mentioning you, in one thread a day for each board.
+Without it nothing is posted.
+
+A program sends its cards, or a chat syncs them:
+
+```bash
+relay board put --board work --source tracker < cards.json
+```
+
+```json
+{ "revision": 41, "complete": true,
+  "cards": [ { "key": "42", "lane": "todo", "title": "Fix the header",
+               "link": "https://tracker.example/42",
+               "facts": [ { "name": "Sprint", "value": "7" } ] } ] }
+```
+
+- `lane` is `todo`, `needs_you`, `working`, `ci`, `waiting`, `ready`, `done`
+  or `handed_back`.
+- A card has a `key`, a `title`, an optional `label` (what people call it,
+  shown in place of the key), an optional `link`, up to 12 `facts`
+  (`value`, optional `name` and `url`) and optional `stages` (`title`,
+  `state`, and the `key` of the sub-task's own card). `running`
+  at the top says the source is at work.
+- A card sent under a new number lists the old ones in `was` (10 at most). It
+  stays one card, with its claim, and its old address still opens it. An old
+  number goes to the first card that names it; sent again as a `key`, it is a
+  card of its own.
+- Without `"complete": true`, a send only adds and updates cards. A complete
+  one also moves the open cards it leaves out to Done, marked "left the list",
+  since Relay cannot know they were finished. One that comes back returns to
+  its column. An empty complete send needs `--allow-empty`.
+- A send with a `revision` no higher than the last one is ignored. A program
+  numbers its own sends. A sync takes `relay board stamp` before it reads its
+  source, so a slow read never replaces a newer one.
+- A source sent with a `publisher` belongs to that machine. Another one is
+  refused unless it passes `--take-over`.
+- The source `own` holds the cards added by hand, so a send cannot name it.
+- A taken card shows under Working while its source has it in To do or Waiting;
+  a column that says more (Needs you, Ready for you, Done) wins. A claim ends
+  when the card is Done or Handed back (also when a complete send leaves it
+  out), and when you move your own card to To do or Waiting. A finished card
+  cannot be taken.
+- Cards hold short facts only: send no secrets. Links must be `https` and the
+  input is limited to 5 MB. Only secrets the command itself has loaded (such as
+  the database password) are hidden.
 
 ### A team runs a request
 

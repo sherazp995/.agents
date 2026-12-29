@@ -29,6 +29,9 @@ import type { Handler, HandlerResult, RequestContext, UiDeps } from './context.j
 import { html, page, STYLESHEET_PATH } from './html.js'
 import { createPersonaAction, deletePersonaAction, editPersonaPage, listPersonasPage, newPersonaPage, updatePersonaAction } from './pages/personas.js'
 import { createProjectAction, deleteProjectAction, listProjectsPage, newProjectPage, projectHubPage, updateProjectAction } from './pages/projects.js'
+import { saveTaskColumnsAction, taskColumnsPage } from './pages/task-columns.js'
+import { taskSearchPage } from './pages/task-search.js'
+import { RELOAD_URL, tasksPage } from './pages/tasks.js'
 import { approveProposalAction, proposalPage, proposeAction, recreateFilesAction, rejectProposalAction } from './pages/proposals.js'
 import { addMemberAction, confirmRemoveMemberPage, makeLeadAction, memberLimitAction, removeMemberAction, starterTeamAction, teamRedirect, updateMemberAction } from './pages/teams.js'
 
@@ -49,6 +52,10 @@ type Route = { readonly method: 'GET' | 'POST'; readonly pattern: string; readon
 const UUID = '([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})'
 
 const ROUTES: readonly Route[] = [
+  { method: 'GET', pattern: '/tasks', handler: tasksPage },
+  { method: 'GET', pattern: '/tasks/search', handler: taskSearchPage },
+  { method: 'GET', pattern: '/tasks/columns', handler: taskColumnsPage },
+  { method: 'POST', pattern: '/tasks/columns', handler: saveTaskColumnsAction },
   { method: 'GET', pattern: '/projects', handler: listProjectsPage },
   { method: 'GET', pattern: '/projects/new', handler: newProjectPage },
   { method: 'POST', pattern: '/projects', handler: createProjectAction },
@@ -210,7 +217,9 @@ async function handle(options: UiServerOptions, req: IncomingMessage, res: Serve
   }
 
   const cookie = cookieValue(req)
-  const session = cookie === undefined ? undefined : await loadSession(pool, cookie, options.deps.now())
+  // The board reloading itself: nobody is there, so it neither keeps the session alive nor adds to the audit log.
+  const ownReload = method === 'GET' && req.url === RELOAD_URL
+  const session = cookie === undefined ? undefined : await loadSession(pool, cookie, options.deps.now(), !ownReload)
   if (session === undefined || session.workspaceId !== options.workspaceId) {
     await auditRead(pool, options.workspaceId, 'anonymous', { route: `${method} ${path}`, outcome: 'refused: no session' }, options.deps.now())
     send(res, 401, page({ title: 'Log in to Relay' }, LOGIN_HINT))
@@ -268,7 +277,7 @@ async function handle(options: UiServerOptions, req: IncomingMessage, res: Serve
     deps: options.deps,
   }
   const result: HandlerResult = await found.route.handler(ctx)
-  if (result.audited !== true) {
+  if (result.audited !== true && !ownReload) {
     await auditRead(pool, session.workspaceId, session.principalId, { route: ctx.route, outcome: result.outcome, ...(found.params.length > 0 ? { detail: { ids: found.params } } : {}) }, options.deps.now())
   }
   if (result.kind === 'redirect') redirect(res, result.location)

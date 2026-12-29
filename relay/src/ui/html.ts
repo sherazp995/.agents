@@ -48,11 +48,14 @@ export type PageOptions = {
   readonly flash?: Flash
   /** The pages above this one; the page's own title ends the trail. */
   readonly crumbs?: readonly Crumb[]
-  /** Reloads the page every N seconds (only the proposal status page, which also offers a stop link). */
+  /** Reloads the page every N seconds: the Tasks page, and the proposal status page, which also offers a stop link. */
   readonly refreshSeconds?: number
+  /** Where the reload goes, when not to the same address. */
+  readonly reloadUrl?: string
 }
 
 const NAV = [
+  { href: '/tasks', label: 'Tasks' },
   { href: '/projects', label: 'Projects' },
   { href: '/personas', label: 'Personas' },
 ] as const
@@ -80,7 +83,7 @@ export function page(options: PageOptions, body: Safe): string {
   const header = options.csrf === undefined
     ? html`<header class="site-header"><span class="brand">Relay</span></header>`
     : html`<header class="site-header"><span class="brand">Relay</span><nav aria-label="Main">${navLinks(options)}</nav><span class="logout">${postButton('/logout', options.csrf, 'Log out')}</span></header>`
-  const refresh = options.refreshSeconds === undefined ? html`` : html`<meta http-equiv="refresh" content="${options.refreshSeconds}">`
+  const refresh = options.refreshSeconds === undefined ? html`` : html`<meta http-equiv="refresh" content="${options.refreshSeconds}${options.reloadUrl === undefined ? '' : `;url=${options.reloadUrl}`}">`
   const head = html`<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark">${refresh}<title>${options.title} · Relay</title><link rel="stylesheet" href="${STYLESHEET_PATH}">`
   return `<!doctype html>${html`<html lang="en"><head>${head}</head><body>${header}<main>${crumbTrail(options.crumbs, options.title)}${banner(options.flash)}<h1>${options.title}</h1>${body}</main></body></html>`}`
 }

@@ -159,7 +159,7 @@ describe('the setup page server', () => {
       const project = await h.send('POST', '/projects', { cookie, form: { csrf, name: 'Web', slack_channel: 'C1', folder: '/srv/web' } })
       const persona = await h.send('POST', '/personas', { cookie, form: { csrf, name: 'Dev', text: 'hi' } })
       const hub = String(project.headers.location)
-      const loggedIn = await Promise.all(['/projects', '/projects/new', hub, '/personas', '/personas/new', String(persona.headers.location)].map((path) => h.send('GET', path, { cookie })))
+      const loggedIn = await Promise.all(['/tasks', '/projects', '/projects/new', hub, '/personas', '/personas/new', String(persona.headers.location)].map((path) => h.send('GET', path, { cookie })))
       for (const reply of [...loggedOut, ...loggedIn]) {
         expect(reply.body).toContain('<link rel="stylesheet" href="/assets/app.css">')
         expect(reply.body).toContain('<meta name="viewport"')
