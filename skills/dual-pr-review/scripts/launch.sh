@@ -70,8 +70,10 @@ set -m
 export AGENT_REVIEW_HEADLESS=1
 
 # Preserve the established fresh-session invocations and output files.
+# A review is ordinary work: the middle tier at medium effort (skill: model-budget).
+codex_model="$(python3 "$(dirname "$0")/../../model-budget/scripts/models.py" resolve codex middle)" || codex_model=
 (
-  cd "$wt" && claude -p "$prompt" --permission-mode auto --output-format text \
+  cd "$wt" && claude -p "$prompt" --model sonnet --effort medium --permission-mode auto --output-format text \
     < /dev/null > "$run/claude.md" 2> "$run/claude.err"
   status=$?
   printf '%s\n' "$status" > "$run/claude.exit"
@@ -79,7 +81,7 @@ export AGENT_REVIEW_HEADLESS=1
 ) &
 claude_pid=$!
 (
-  codex exec -m gpt-6-astra --approve-for-me \
+  codex exec ${codex_model:+-m "$codex_model"} -c model_reasoning_effort=medium --approve-for-me \
     -c sandbox_workspace_write.network_access=true \
     -C "$wt" -o "$run/codex.md" "$prompt" \
     < /dev/null > "$run/codex.log" 2>&1

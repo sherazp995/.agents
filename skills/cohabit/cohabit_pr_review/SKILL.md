@@ -13,7 +13,7 @@ Keep your own context small. Never read whole diffs, specs or agent transcripts.
 Three levels, like a senior lead with a team:
 - **You, the main session:** decide the mode from the ledger, write a FOCUS list per target, start one lead agent per target, spot-check HIGH findings, and report.
 - **Lead agent** (a fresh `general-purpose` agent, not a fork, running `agent-prompt.md`): starts the reviewers, runs the tests, proves every finding with a test, writes the ledger.
-- **Reviewers** (started by each lead): Codex gpt-6-astra (senior engineer), and fresh agents for `lens-simplicity.md`, `lens-architecture.md` and `lens-thermonuclear.md`.
+- **Reviewers** (started by each lead): Codex (senior engineer), and fresh agents for `lens-simplicity.md`, `lens-architecture.md` and `lens-thermonuclear.md`.
 
 ## Host delegation
 
@@ -76,7 +76,7 @@ A headless session cannot count on another turn: if its turn ends while children
      - Offer as options any of `~/cohabitplatforms/cohabit-web`, `~/cohabit-web` and `~/code/cohabit-web` that exist and pass the check. The user can type another path with "Other".
      - Check the answer the same way. If it fails, say why and ask again.
    - Use the top-level path of the main checkout as REPO for every git, gh and agent step. Run `gh` commands with `--repo cohabitplatforms/cohabit-web`, so they work from any folder.
-1. **Cleanup agent:** after acquiring the cleanup lock (skip this step if it is held), start it in the background. Use a fresh `general-purpose` agent with `model: haiku`, running `cleanup-prompt.md` with `{L}`, `{REPO}`, `{RUNNER}` and `{RUN_ID}` filled in. Do not wait for it. Headless: start it with the leads in step 6 instead ("Headless runs").
+1. **Cleanup agent:** after acquiring the cleanup lock (skip this step if it is held), start it in the background. Use a fresh `general-purpose` agent with `model: haiku` and `effort: low`, running `cleanup-prompt.md` with `{L}`, `{REPO}`, `{RUNNER}` and `{RUN_ID}` filled in. Do not wait for it. Headless: start it with the leads in step 6 instead ("Headless runs").
 2. **Resolve each target.**
    - **A number or PR URL:** run `gh pr view <n> --json state,baseRefName,headRefName,headRefOid,title`.
    - **A branch name:** run `gh pr list --head <branch> --state all --json number,state --limit 1`.
@@ -109,7 +109,7 @@ A headless session cannot count on another turn: if its turn ends while children
      - forms/JS → values carried over from a previous selection, older browsers;
      - type or state changes → orphaned or deleted history, notifications.
    - In recheck mode, add the OPEN findings from the ledger.
-6. **Launch the lead agents together using the host's available tools** (interactive: in the background; headless: include the deferred cleanup agent and wait inside the turn as specified in "Headless runs"). One lead agent per target. Each lead starts its own four reviewers (Codex gpt-6-astra, simplicity, architecture, thermonuclear), runs the tests and proves every finding. The prompt is `agent-prompt.md` with these placeholders filled:
+6. **Launch the lead agents together using the host's available tools** (interactive: in the background; headless: include the deferred cleanup agent and wait inside the turn as specified in "Headless runs"). One lead agent per target, started with `model: sonnet` and `effort: medium`. Each lead starts its own four reviewers (Codex, simplicity, architecture, thermonuclear), runs the tests and proves every finding. The prompt is `agent-prompt.md` with these placeholders filled:
    - TARGET: `PR #<n>` or `branch <name> (no PR yet)`
    - PR: the number, or `none`
    - TITLE, BRANCH, HEAD_SHA, BASE, BASE_REF, BASE_SHA, MODE, PREV_SHA, REPO, WORKDIR

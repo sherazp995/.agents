@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""Two checks on every tool call (skill: model-budget).
+
+A shell command: `claude -p` and `codex exec` must name an allowed model and effort.
+A helper's own tool call: it is refused when the helper is running on a model or effort that is not
+allowed, however it got there (a saved agent file, an inherited effort). The main chat is never
+refused: its model is the user's own choice.
+
+Reads the normalized hook event (see ../adapters/run.py) and returns the adapter's verdict.
+"""
+import json
+from pathlib import Path
+import re
+import sys
+import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'skills' / 'model-budget' / 'scripts'))
+import grants  # noqa: E402
+import models  # noqa: E402
+
+# The tools a helper needs to hand back what it has; refusing them would only lose the report.
+REPORTING = re.compile(r'^(SubagentHandback|StructuredOutput|SendMessage)$|send_message$')
+
+
+def permitted(event):
+    return grants.for_chat(event['agent'], event.get('session_id'), event.get('transcript_path'))
+
+
+def codex_effort(path):
+    """The helper's effort from its own record, else None (the event does not carry it)."""
+    subagent, effort = False, None
+    for record in grants.records(path or ''):
+        payload = record.get('payload') or {}
+        if record.get('type') == 'session_meta':
+            subagent = isinstance(payload.get('source'), dict)
+        elif record.get('type') == 'turn_context':
+            effort = payload.get('effort')
+    return effort if subagent else None
+
+
+def check_shell(event):
+    command = (event.get('input') or {}).get('command')
+    if event.get('tool') not in ('Bash', 'Monitor') or not isinstance(command, str):
+        return None
+    if not re.search(r'\b(claude|codex)\b', command):
+        return None
+    import commands
+    found, used = commands.problems(command, lambda: permitted(event))
+    if found:
+        return {'decision': 'deny', 'reason': 'model-guard: ' + ' '.join(found)}
+    if used:
+        return {'notice': 'model-guard: allowed by your message: ' + '; '.join(f'“{s}”' for s in set(used.values()))}
+    return None
+
+
+def unverified_once(event):
+    """Say once per helper that its effort could not be read, so it is not taken as checked."""
+    marker = Path(tempfile.gettempdir()) / f'model-guard-effort-{re.sub(r"[^A-Za-z0-9-]", "", event["agent_id"])}'
+    if marker.exists():
+        return None
+    marker.touch()
+    return {'notice': "model-guard: this helper's effort could not be read, so only its model was checked."}
+
+
+def check_helper(event):
+    client, model = event['agent'], event.get('model')
+    if not event.get('agent_id') or not model or REPORTING.search(event.get('tool') or ''):
+        return None
+    effort = event.get('effort') if client == 'claude' else codex_effort(event.get('transcript_path'))
+    # A missing effort is not judged here: the model still is.
+    checked = effort or models.policy()['efforts'][0]
+    problem, _ = models.check(client, model, checked)
+    if problem:
+        problem, _ = models.check(client, model, checked, permitted(event))
+    if problem:
+        return {'decision': 'deny', 'reason': f'model-guard: this helper runs on {model} at {effort or "unknown"} '
+                f'effort: {problem}. Stop using tools, report what you have, and say it must be started again. '
+                f'{models.advice(client)}'}
+    return unverified_once(event) if client == 'codex' and not effort else None
+
+
+def verdict(event):
+    helper = check_helper(event)
+    if helper and helper.get('decision') == 'deny':
+        return helper
+    return check_shell(event) or helper
+
+
+if __name__ == '__main__':
+    result = verdict(json.loads(sys.stdin.read() or '{}'))
+    if result:
+        print(json.dumps(result))

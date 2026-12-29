@@ -46,6 +46,7 @@ import { spawn } from 'node:child_process'
 import type { Logger } from '../obs/logger.js'
 import { UNTRUSTED_DATA_TAG, renderForModel, wrapUntrusted } from '../agent/untrusted.js'
 import { chooseAccount, classifyBlocked, COOLDOWN_MS, type Account, type CooldownStore } from '../autonomous/accounts.js'
+import { CLAUDE_CHEAPEST } from '../engine/model-budget.js'
 
 /** The binary Relay spawns. Matches src/agent/loop.ts's own constant rather than re-deriving it. */
 const CLAUDE_BINARY = 'claude'
@@ -205,6 +206,8 @@ function defaultSpawnCourier(prompt: string, timeoutMs: number, env: Readonly<Re
       CLAUDE_BINARY,
       [
         '-p',
+        // Passing a message on is the cheapest work there is. Before `--allowedTools`, which takes all that follows.
+        ...CLAUDE_CHEAPEST,
         // Only the two tools a courier needs. A courier that could edit
         // files or run commands would be a second, ungoverned agent acting
         // on an operator's message, which is precisely what Relay's own

@@ -340,6 +340,29 @@ class MergeCheckTests(HubCase):
         self.assertTrue(self.module.wiring.rendered_reference(rule, template, self.hub / 'AGENTS.md'))
 
 
+def model_hooks(client):
+    """This checkout's own registry lines for the model guard hooks of one client."""
+    registry = tomllib.loads((CHECKOUT / 'registry.toml').read_text())
+    hooks = next(c for c in registry['clients'] if c['name'] == client)['hooks']
+    wanted = [h for h in hooks if h['name'].startswith('model-')]
+    rows = ', '.join('{ ' + ', '.join(f'{k} = {json.dumps(v)}' for k, v in h.items()) + ' }' for h in wanted)
+    return f'hooks = [{rows}]'
+
+
+class ModelGuardWiringTests(HubCase):
+    hooks = {'claude_hooks': model_hooks('claude'), 'codex_hooks': model_hooks('codex')}
+
+    def test_both_clients_get_the_guard_and_the_notice(self):
+        self.installer.run()
+
+        for client, profile, name in (('claude', '.claude', 'settings.json'), ('codex', '.codex', 'hooks.json')):
+            hooks = self.settings(profile, name)['hooks']
+            wired = [h['command'].removeprefix(f'{self.hub}/hooks/adapters/run.py {client} ')
+                     for event in ('PreToolUse', 'SessionStart') for group in hooks[event] for h in group['hooks']]
+            self.assertLessEqual({'model-guard --fail-closed', 'model-guard-run', 'model-notice --timeout 10'},
+                                 {w for w in wired}, (client, wired))
+
+
 class HookTests(HubCase):
     hooks = {'claude_hooks': 'hooks = [{ name = "completion-check", event = "Stop", kind = "prompt", matcher = "" },'
                              ' { name = "guard", event = "PreToolUse", kind = "command", matcher = "Bash",'

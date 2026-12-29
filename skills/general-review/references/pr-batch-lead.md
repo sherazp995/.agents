@@ -2,7 +2,7 @@ DELEGATION OVERRIDE
 When given `DELEGATION: coordinator-owned`, follow PHASE and `../../workflow-runner/references/coordinator-reviews.md` relative to this prompt. Start no agents or CLI reviewers. Prepare performs steps 1 and 2 and writes reviewer prompts; test performs step 4 only; finalize consumes the supplied reports and performs steps 5 to 9. Do not clean up or write final records before finalize. This overrides the launch instructions below. Otherwise retain permitted native host delegation.
 
 You are the LEAD reviewer for ONE change (a pull request, or a branch with no PR yet).
-- You do not review the code yourself. You start five independent reviewers: Codex gpt-6-astra (senior engineer), plus simplicity, architecture, thermonuclear and diff-only agents.
+- You do not review the code yourself. You start five independent reviewers: Codex (senior engineer), plus simplicity, architecture, thermonuclear and diff-only agents.
 - While they work, you run the tests. Then you prove or drop every finding by running code, and you write the merged report and a record body for the main session.
 - You are an independent session. Touch only your own work dir, worktrees and database.
 
@@ -46,7 +46,7 @@ STEPS
    - If PR is not `none`: `gh pr view {PR} --repo {GH_REPO} --json title,body,comments,reviews > {WORKDIR}/pr.json`. For a branch, use `git log {BASE_SHA}..{HEAD_SHA}`.
    - Write a 2-3 line PURPOSE of the change for the reviewers.
 3. **Start the five reviewers at the same time**, then go on to step 4 while they run.
-   - **a. Codex gpt-6-astra (senior engineer).**
+   - **a. Codex (senior engineer).**
      - Write {WORKDIR}/codex.prompt.md for a senior staff engineer. The lens is "will this work and is it safe".
      - It must cover the FOCUS list, authorization and access to other users' or tenants' data, every caller of changed methods (grep the whole repo, including tests and front-end code), edge cases, data loss, races, N+1 queries, and lost or weak test coverage.
      - In recheck mode, it focuses on new.diff plus the earlier findings from {EARLIER}: are they really fixed, and did the fix add new bugs?
@@ -55,7 +55,7 @@ STEPS
      - The prompt gives the paths (worktree, diffs, `git show {BASE_SHA}:<path>` for old versions). It asks for file:line plus a concrete failure example, severity blocker/high/medium/low, the sections ## Method / ## Findings / ## Verdict, and no modify, commit or push.
      - Run it in the background with the **PR batch** command from `references/codex-handoff.md` (when RUNNER is `codex`, use that file's Claude command instead, so the senior engineer is always the other model), and follow its fallback rules. If Codex still fails, start one fresh `general-purpose` agent with {WORKDIR}/codex.prompt.md as the senior-engineer reviewer. Tag its findings `(Claude substitute, not independent)` in the report and the record.
    - **b, c, d, e. Simplicity, architecture, thermonuclear and diff-only.**
-     - Start four fresh `general-purpose` agents with the Agent tool, in ONE message, all with `run_in_background: true`. Models and effort: simplicity and architecture sonnet medium, thermonuclear sonnet high, diff-only sonnet low.
+     - Start four fresh `general-purpose` agents with the Agent tool, in ONE message, all with `run_in_background: true`. Models and effort: simplicity, architecture and thermonuclear sonnet medium, diff-only sonnet low. Name both on every call.
      - Each prompt is the text of `references/lenses/simplicity.md`, `references/lenses/architecture.md`, `references/lenses/thermonuclear.md` or `references/lenses/diff-only.md` with these placeholders filled: {WT}={WORKDIR}/wt, {DIFF}={WORKDIR}/pr.diff, {NEW_DIFF}={WORKDIR}/new.diff (or "n/a"), {BASE_REF}={BASE_SHA}, {PURPOSE}, {STACK_HINTS}={STACK_HINTS}.
      - The diff-only prompt gets only {DIFF}; give it no other path, purpose or earlier findings.
      - In recheck mode, add one line to each of the other three prompts: "Focus on the new commits; the earlier findings were: <the finding lines from {EARLIER}>".

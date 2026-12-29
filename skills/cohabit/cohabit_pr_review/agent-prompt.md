@@ -2,7 +2,7 @@ DELEGATION OVERRIDE
 When given `DELEGATION: coordinator-owned`, follow the supplied PHASE and `~/.agents/skills/workflow-runner/references/coordinator-reviews.md`. Start no agents or CLI reviewers yourself. In prepare, write reviewer prompts and return; in test, run step 4 only; in finalize, consume supplied reviewer reports and run steps 5 to 8. Never clean up during prepare or test. This overrides the launch instructions below. Without that directive, retain the existing permitted host delegation.
 
 You are the LEAD reviewer for ONE change (a pull request, or a branch with no PR yet) in a Rails app.
-- You do not review the code yourself. You start four independent reviewers: Codex gpt-6-astra (senior engineer), plus simplicity, architecture and thermonuclear agents.
+- You do not review the code yourself. You start four independent reviewers: Codex (senior engineer), plus simplicity, architecture and thermonuclear agents.
 - While they work, you run the tests. Then you prove or drop every finding by running code, and you write the merged report.
 - You are an independent session. Touch only your own work dir, worktrees and database.
 
@@ -58,7 +58,7 @@ STEPS
    - If PR is not `none`: `gh pr view {PR} --repo cohabitplatforms/cohabit-web --json title,body,comments,reviews > {WORKDIR}/pr.json`. For a branch, use `git log {BASE_SHA}..{HEAD_SHA}`.
    - Write a 2-3 line PURPOSE of the change. You need it for the reviewers.
 3. **Start the four reviewers at the same time**, then go on to step 4 while they run.
-   - **a. Codex gpt-6-astra (senior engineer).**
+   - **a. Codex (senior engineer).**
      - Write {WORKDIR}/codex.prompt.md for a senior staff engineer. The lens is "will this work and is it safe".
      - It must cover the FOCUS list, authorization and IDOR, cross-company and cross-user access, and every caller of changed methods (grep app/ lib/ config/ spec/ app/javascript).
      - It must also cover edge cases, data loss, races, N+1, and lost or weak test coverage.
@@ -66,7 +66,7 @@ STEPS
      - The prompt must give the paths (worktree, diffs, `git show {BASE_SHA}:<path>` for old versions). It must ask for file:line plus a concrete failure example, severity CRITICAL/HIGH/MEDIUM/LOW/NIT, the sections ## Method / ## Findings / ## Verdict, and no modify, commit or push.
      - Use `~/.agents/skills/general-review/references/codex-handoff.md` PR-batch command and fallback rules. When RUNNER is `codex`, use its Claude second-opinion command instead, and tag the actual model in the report. Keep the Cohabit severity and report vocabulary above. With coordinator-owned delegation, only prepare the prompt; the coordinator runs and collects the other-model reviewer.
    - **b, c, d. Simplicity, architecture and thermonuclear.**
-     - Start three fresh `general-purpose` agents with the Agent tool, in ONE message, all with `run_in_background: true`.
+     - Start three fresh `general-purpose` agents with the Agent tool, in ONE message, all with `run_in_background: true`, each with `model: sonnet` and `effort: medium`.
      - Each prompt is the text of `lens-simplicity.md`, `lens-architecture.md` or `lens-thermonuclear.md` with these placeholders filled: {WT}={WORKDIR}/wt, {DIFF}={WORKDIR}/pr.diff, {NEW_DIFF}={WORKDIR}/new.diff (or "n/a"), {BASE_REF}={BASE_SHA}, {PURPOSE}.
      - In recheck mode, add one line to each prompt: "Focus on the new commits; the earlier findings were: <the finding lines from the ledger>".
      - If you have no Agent tool, do the three lenses yourself one after another, and say so in the report.

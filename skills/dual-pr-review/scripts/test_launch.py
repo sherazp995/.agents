@@ -16,6 +16,7 @@ if [[ "$name" == claude ]]; then
   status=${CLAUDE_STATUS:-0}
   body=${CLAUDE_BODY-Verdict: PASS}
 else
+  printf '%s\\n' "$@" > "$FIXTURE_DIR/$name.args"
   while [[ "$1" != -o ]]; do shift; done
   report=$2
   status=${CODEX_STATUS:-0}
@@ -154,11 +155,16 @@ class LauncherTest(unittest.TestCase):
         unrelated.terminate()
         unrelated.wait(timeout=2)
 
+    def test_no_model_name_to_give_leaves_the_flag_out(self):
+        self.result(0)  # this PATH has no python3, so the resolver cannot answer
+
+        args = (self.root / 'codex.args').read_text().splitlines()
+        self.assertNotIn('-m', args)
+        self.assertIn('model_reasoning_effort=medium', args)
+
 
 SKILLS = Path(__file__).resolve().parents[2]
 COMPOSED_LAUNCHER = Path(os.environ.get('TEST_LAUNCHER', LAUNCHER))
-
-
 class RunnerCancellationTest(unittest.TestCase):
     def test_launcher_allows_runner_to_kill_its_detached_agent(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -182,6 +188,7 @@ exec "$NODE" "$RUNNER" "$SECOND_OPINION" --args '{"prompt":"wait"}'
             claude.chmod(0o755)
             codex = binaries / 'codex'
             codex.write_text('''#!/bin/bash
+[[ "$1" != debug ]] || exit 0  # the launcher asks for today's models first
 while [[ "$1" != -o ]]; do shift; done
 printf 'review complete' > "$2"
 ''')

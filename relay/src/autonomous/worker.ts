@@ -26,6 +26,7 @@
 import { engineChildEnv, parseFinalResult, readsAsResumeRejection } from '../live/direct-session.js'
 import { spawnGated, type GatedSpawnResult } from '../process/gated-spawn.js'
 import { classifyBlocked, type Account, type BlockedReason } from './accounts.js'
+import { CLAUDE_ORDINARY } from '../engine/model-budget.js'
 
 /**
  * The operator's own environment, then the session's resolved envs (`env`:
@@ -46,8 +47,11 @@ export function claudeUserLine(text: string): string {
 }
 
 /** The prompt goes on stdin (`claudeUserLine`), not in the arguments. */
-/** `model` picks the model; `noMcp` starts with no MCP servers (none configured, and the user's ignored). */
-export function buildClaudeArgs(params: { brief: string; settingsJson: string; resume?: string; model?: string; noMcp?: boolean; replayInput?: boolean }): string[] {
+/** `model` picks the model, else Claude's ordinary one; a free login keeps its own. `noMcp` starts with no MCP servers (none configured, and the user's ignored). */
+export function buildClaudeArgs(params: { brief: string; settingsJson: string; resume?: string; model?: string; noMcp?: boolean; replayInput?: boolean; freeModel?: boolean }): string[] {
+  const [modelFlag, ordinary, ...effort] = CLAUDE_ORDINARY
+  // A login that costs nothing runs whatever its provider offers, so it is given no model of ours.
+  const model = params.model ?? (params.freeModel === true ? undefined : ordinary)
   return [
     '-p',
     '--input-format',
@@ -62,7 +66,8 @@ export function buildClaudeArgs(params: { brief: string; settingsJson: string; r
     'bypassPermissions',
     '--settings',
     params.settingsJson,
-    ...(params.model !== undefined ? ['--model', params.model] : []),
+    ...(model !== undefined ? [modelFlag, model] : []),
+    ...(params.freeModel === true ? [] : effort),
     ...(params.noMcp === true ? ['--strict-mcp-config'] : []),
     ...(params.resume !== undefined ? ['--resume', params.resume] : []),
   ]
@@ -77,6 +82,8 @@ export function buildCodexArgs(params: { prompt: string; overrides: readonly str
     '--dangerously-bypass-approvals-and-sandbox',
     ...params.overrides.flatMap((override) => ['-c', override]),
     ...(params.noMcp === true ? ['-c', 'mcp_servers={}'] : []),
+    '-c',
+    'model_reasoning_effort="medium"',
     ...(params.model !== undefined ? ['-m', params.model] : []),
     ...(params.resume !== undefined ? ['resume', params.resume] : []),
     params.prompt,

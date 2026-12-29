@@ -9,7 +9,7 @@
 //   isolation 'worktree'  -> its own git worktree, --permission-mode bypassPermissions
 //   anything else         -> --permission-mode auto
 // Progress goes to stderr; stdout gets one JSON object: { runId, result }.
-import { spawn, execFileSync } from 'node:child_process'
+import { spawn, spawnSync, execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { readFileSync, writeFileSync, mkdirSync, realpathSync } from 'node:fs'
 import { cpus } from 'node:os'
@@ -35,6 +35,8 @@ const ALLOWED_SCRIPTS = [
   './second-opinion.js',
 ]
   .map((rel) => realpathSync(fileURLToPath(new URL(rel, import.meta.url))))
+
+const MODELS = fileURLToPath(new URL('../model-budget/scripts/models.py', import.meta.url))
 
 // The canonical approved path the given path resolves to, or null.
 export const allowedScript = (path) => {
@@ -189,11 +191,24 @@ export const createRuntime = ({ repoRoot, runId, log = (m) => process.stderr.wri
     git(repoRoot, 'branch', '-D', wt.branch)
   }
 
+  // Every agent names an allowed model and effort (skill: model-budget). Permission the user typed
+  // in the hosting Codex chat counts, as it does for the hook.
+  const refusedModel = (opts) => {
+    const chat = process.env.CODEX_THREAD_ID ? [process.env.CODEX_THREAD_ID] : []
+    const result = spawnSync('python3', [MODELS, 'check', 'claude', String(opts.model ?? ''), String(opts.effort ?? ''), ...chat], { encoding: 'utf8' })
+    return result.status === 0 ? '' : (result.stderr || String(result.error)).trim()
+  }
+
   const agent = (prompt, opts = {}) => limit(async () => {
     if (interruptedBy) return null
     agentCount += 1
     if (agentCount > MAX_AGENTS) throw new Error(`more than ${MAX_AGENTS} agents in one run`)
     const label = opts.label ?? `agent-${agentCount}`
+    const refused = refusedModel(opts)
+    if (refused) {
+      log(`[${opts.phase ?? currentPhase}] ${label}: refused: ${refused}`)
+      throw new Error(`agent "${label}" refused: ${refused}`)
+    }
     const wt = opts.isolation === 'worktree' ? addWorktree() : null
     const cliArgs = ['-p', '--output-format', 'json', '--permission-mode', permissionMode(opts)]
     if (opts.agentType && !['Plan', 'general-purpose'].includes(opts.agentType)) cliArgs.push('--agent', opts.agentType)

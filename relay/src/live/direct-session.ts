@@ -30,6 +30,7 @@
  */
 
 import { spawnGated } from '../process/gated-spawn.js'
+import { CLAUDE_ORDINARY } from '../engine/model-budget.js'
 
 /**
  * The child's environment: everything the operator has, minus Relay's own
@@ -153,6 +154,7 @@ export function buildDirectArgs(request: DirectSessionRequest): readonly string[
   return [
     '-p',
     request.message,
+    ...CLAUDE_ORDINARY,
     '--output-format',
     'stream-json',
     '--verbose',

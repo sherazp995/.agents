@@ -9,7 +9,7 @@ import { buildClaudeSettings, buildCodexHookOverrides } from '../../src/autonomo
 
 const CLAUDE: Account = { key: 'claude', client: 'claude', configDir: null, env: {} }
 const CODEX: Account = { key: 'codex', client: 'codex', configDir: null, env: {} }
-const SETUP = { claudeBin: '/bin/claude', codexBin: '/bin/codex', hookCommand: 'hook', hookUrl: 'http://127.0.0.1:1' }
+const SETUP = { claudeBin: '/bin/claude', codexBin: '/bin/codex', hookCommand: 'hook', hookUrl: 'http://127.0.0.1:1', codexModel: async () => 'gpt-9-sol' }
 
 const task = { id: 't', chatCwd: '/work/web', engineSessionId: 's1', accountKey: 'claude', chatSessionId: null, agentPreference: null } as unknown as AutonomousTask
 
@@ -24,13 +24,13 @@ describe('the spawn plan', () => {
     expect(claude.args).toEqual([
       '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
       '--append-system-prompt', WORKER_BRIEF, '--permission-mode', 'bypassPermissions',
-      '--settings', buildClaudeSettings({ hookCommand: 'hook' }), '--resume', 's1',
+      '--settings', buildClaudeSettings({ hookCommand: 'hook' }), '--model', 'sonnet', '--effort', 'medium', '--resume', 's1',
     ])
     const codex = buildSpawnPlan(SETUP, params(CODEX))
     expect(codex.args).toEqual([
       'exec', '--json', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox',
       ...buildCodexHookOverrides({ hookCommand: 'hook' }).flatMap((override) => ['-c', override]),
-      'resume', 's1', `${WORKER_BRIEF}\n\nhello`,
+      '-c', 'model_reasoning_effort="medium"', 'resume', 's1', `${WORKER_BRIEF}\n\nhello`,
     ])
   })
 
@@ -84,6 +84,18 @@ describe("the spawn plan and the session's envs", () => {
     if ('kind' in plan) throw new Error('expected a plan')
     expect(plan.env.DATABASE_URL).toBe('postgres://app')
     expect(envs.calls).toEqual([{ taskId: 't', cwd: '/wt/a1', track: false }])
+  })
+
+  it("asks for Codex's model only when nobody chose one, and gives a free login none", async () => {
+    const own = await planTurnWithEnv(SETUP, fakeEnvs(), 'C1:1.1', params(CODEX))
+    const chosen = await planTurnWithEnv(SETUP, fakeEnvs(), 'C1:1.1', params(CODEX, { ...taskSubject(task), model: 'gpt-9-astra' }))
+    if ('kind' in own || 'kind' in chosen) throw new Error('expected a plan')
+    expect(own.args.join(' ')).toContain('-m gpt-9-sol')
+    expect(chosen.args.join(' ')).toContain('-m gpt-9-astra')
+    expect(chosen.args).not.toContain('gpt-9-sol')
+    const free = buildSpawnPlan(SETUP, { ...params(CLAUDE), freeModel: true })
+    expect(free.args).not.toContain('--model')
+    expect(free.args).not.toContain('--effort')
   })
 
   it('refuses the turn when a stored env cannot be read', async () => {

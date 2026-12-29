@@ -145,6 +145,8 @@ agent stops or is blocked unexpectedly, one of these is usually why.
 |---|---|---|
 | `agents-sync` | session start | fetches `~/.agents` and fast forwards `main` when it is safe; says so when it cannot. Commit local edits to this repo, or they block the update |
 | `git-guard` | before a shell command | enforces rules 43, 48 and 54: git run inside the repo (`cd`, not `git -C`), one-line commit messages, one unpushed commit per branch; a denial says what to run instead |
+| `model-guard`, `model-guard-run` | before an agent, workflow or shell call | refuses a subagent, `claude -p` or `codex exec` that names no model and effort or a costly one, checks `agent()` inside workflows, and stops a running helper on a banned model; the `model-budget` skill holds the tiers and how the user permits more |
+| `model-notice` | at chat start | names a model family the policy does not place yet, so the user is asked where it goes |
 | `no-remote-writes` | before a tool call | in an autonomous run only, blocks remote writes (`git push`, `gh` writes and the like); other sessions pass untouched |
 | `spec-guard` | after a test edit | delivers the `writing-specs` skill once and reports breaks a script can find |
 | `plan-guard` | after a plan file edit, or a shell command that changed one | delivers `writing-plans` once per session and the planning steps per plan file; lists missing sections, and for a plan waiting for the user, missing steps (follow-ups, Log, archify diagram, rethink sections) |
@@ -173,7 +175,7 @@ stay in Time Machine backups; the rebuildable `chats/` index does not.
   accounts reach them through their links to the first login. Codex's
   `config.toml` cannot be one file (each login has its own trusted projects and
   app state), so its shared keys live in `local/codex/config.shared.toml`:
-  the keys listed as `shared_config` in `registry.toml` (model settings,
+  the keys listed as `shared_config` in `registry.toml` (effort and service settings,
   `project_doc_max_bytes`, `marketplaces`, `plugins`, `notice`,
   `tui.model_availability_nux`). The first run seeds it from `~/.codex/config.toml`;
   every run merges it into the `config.toml` of the first login and of each
@@ -187,6 +189,10 @@ stay in Time Machine backups; the rebuildable `chats/` index does not.
   shared file is removed only from logins where `install.py` wrote it. Moving
   `local_shared` entries waits until Claude and Codex are closed (or
   `--running-ok`), like chat history.
+- **Default model:** not shared. Each Codex login gets the newest middle-family
+  model in its own catalog (`model-budget` skill): `install.py` sets it once, and
+  the scheduled job only moves an older middle model up, so a model you chose
+  stays. Claude's settings name the `sonnet` alias at medium effort.
 - **Per login (never shared):** sign-in state (`~/.claude.json` and each
   account's `.claude.json`, Codex's `auth.json` and installation id), Codex's
   `config.toml` keys that are not listed (`projects` trust, `hooks.state`, the

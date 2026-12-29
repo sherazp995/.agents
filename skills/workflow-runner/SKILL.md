@@ -21,7 +21,7 @@ Each `agent()` call runs `claude -p` in the repository:
 | `isolation: 'worktree'` | a fresh worktree `.claude/worktrees/<runId>-<n>` on branch `worktree-<runId>-<n>`, with `--permission-mode bypassPermissions` inside it only; removed afterwards if unchanged |
 | anything else | `--permission-mode auto` |
 | specialist `agentType` (other than `Plan` / `general-purpose`) | `--agent <agentType>`; CLI errors are reported, never silently replaced by a generic agent |
-| `model`, `effort`, `schema` | `--model`, `--effort`, `--json-schema` |
+| `model`, `effort`, `schema` | `--model`, `--effort`, `--json-schema`. `model` and `effort` are required and must be allowed (skill: `model-budget`), else the agent is refused |
 
 Each agent has a 30-minute timeout (override with `WORKFLOW_RUNNER_TIMEOUT_MS`, positive milliseconds). On timeout or parent interruption, the runner signals only its owned process groups, allows one second for shutdown, then sends SIGKILL and closes inherited pipes. Interrupted runs stop scheduling agents and exit unsuccessfully.
 

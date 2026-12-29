@@ -5,7 +5,7 @@ Use this mode for two or more pull requests or branches, or for any PR or branch
 Three levels:
 - **Main session:** resolves targets, picks each target's ledger mode, writes a FOCUS list, starts one lead agent per target, spot-checks blocker and high findings, and reports.
 - **Lead agent** (a fresh `general-purpose` agent, not a fork, running `pr-batch-lead.md`): starts the reviewers, runs the tests, proves every finding, and returns a record body. Only the main session writes the ledger.
-- **Reviewers** (started by each lead): Codex `gpt-6-astra` as the senior engineer, plus fresh agents for `lenses/simplicity.md`, `lenses/architecture.md`, `lenses/thermonuclear.md` and `lenses/diff-only.md`, with the model and effort from SKILL.md "Review lenses".
+- **Reviewers** (started by each lead): Codex as the senior engineer, plus fresh agents for `lenses/simplicity.md`, `lenses/architecture.md`, `lenses/thermonuclear.md` and `lenses/diff-only.md`, with the model and effort from SKILL.md "Review lenses".
 
 ## Host delegation
 
@@ -59,7 +59,7 @@ Without a profile, detect what you can (GitHub repo from `origin`, default branc
    - For each recheck, if `git cat-file -e <PREV_STATE>^{commit}` fails, try `git fetch origin <PREV_STATE>` once. Set FORCE_PUSHED to `yes` when the commit is unavailable or `git merge-base --is-ancestor <PREV_STATE> <HEAD_SHA>` fails, else `no`. If the commit is still unavailable, set PREV_STATE to `n/a (previous head unavailable)`.
    - If any target or base fetch failed, report it and stop for that target; do not review a stale head.
 5. **Write a FOCUS list per target, like a lead engineer would.** Look only at `gh pr view <n> --json title,body,files` (file names, not the diff), or `git diff --stat <BASE_SHA>...<HEAD_SHA>` for a branch. Write 3 to 6 short bullets naming the risks that matter for this change. Use the profile's typical risks as a starting point when they fit. In recheck mode, add the OPEN and PARTLY findings from the earlier record (mapped through the adapter for old records).
-6. **Launch the lead agents in one message, all in the background,** one per target. The prompt is `pr-batch-lead.md` with every placeholder filled:
+6. **Launch the lead agents in one message, all in the background,** one per target, each on the middle tier at medium effort (`model-budget`). The prompt is `pr-batch-lead.md` with every placeholder filled:
    - TARGET (`PR #<n>` or `branch <name> (no PR yet)`), PR (number or `none`), TITLE, BRANCH, HEAD_SHA, BASE, BASE_REF, BASE_SHA, MODE, PREV_STATE, FORCE_PUSHED, REPO, GH_REPO, WORKDIR, SKILL_DIR (this skill's root)
    - EARLIER = `{WORKDIR}/earlier.md`; REPRO = the earlier proof spec folder(s) named in it, or `none`; FINAL_REPRO = `D/repro/<RUNNER>/`
    - RUNNER, RUN_ID, TEST_ENV_NUMBER

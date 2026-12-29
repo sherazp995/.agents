@@ -84,7 +84,7 @@ run_group() {
     python3 -c 'import json,sys; print(json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash|Monitor|mcp__.*|Artifact.*",
       "hooks": [{"type": "command", "command": sys.argv[1], "timeout": 30}]}]}}, indent=2))' "$hook" \
       > "$run_dir/claude-settings.json"
-    claude -p "$prompt" --permission-mode bypassPermissions --settings "$run_dir/claude-settings.json" \
+    claude -p "$prompt" --model sonnet --effort medium --permission-mode bypassPermissions --settings "$run_dir/claude-settings.json" \
       --output-format text < /dev/null > "$run_dir/group-$group.out" 2> "$run_dir/group-$group.err"
     status=$?
   else
@@ -101,7 +101,10 @@ digest = hashlib.sha256(json.dumps(identity, sort_keys=True, separators=(",", ":
 key = "/<session-flags>/config.toml:pre_tool_use:0:0"
 print("hooks.PreToolUse=[{matcher=\"Bash\",hooks=[{type=\"command\",command=%s,timeout=30}]}]" % json.dumps(command))
 print("hooks.state={%s={trusted_hash=%s}}" % (json.dumps(key), json.dumps("sha256:" + digest)))' "$hook")
-    codex exec --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check -C "$repo" "${overrides[@]}" \
+    # No name to give (no catalog): the login's own default stands, not an empty -m.
+    local codex_model
+    codex_model="$(python3 "$here/../model-budget/scripts/models.py" resolve codex middle)" || codex_model=
+    codex exec ${codex_model:+-m "$codex_model"} -c model_reasoning_effort=medium --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check -C "$repo" "${overrides[@]}" \
       -o "$run_dir/group-$group.out" "$prompt" < /dev/null > "$run_dir/group-$group.err" 2>&1
     status=$?
   fi

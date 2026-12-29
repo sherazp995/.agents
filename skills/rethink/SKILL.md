@@ -12,7 +12,7 @@ One plan, written by one author, shaped by the other model's opinions so it goes
 
 - **Author:** the host model (Claude in Claude Code, Codex in Codex), or the one the user names. It writes the plan in the session, re-proves every fact the advisor gives before using it, and decides which points to take. When the author is not the host model (the user picked the other one), the host runs the author through the same runner with the author's brief and the host advises.
 - **Advisor:** the other model, called only through [run-planner.sh](run-planner.sh), with [guard.md](guard.md) prepended. A leaf CLI process: read-only, it starts nothing and edits nothing (AGENTS.md delegation exception 2). It gives opinions, never a plan of its own.
-- **Runner:** run-planner.sh enforces read-only flags for both CLIs (Claude: read tools only, plan mode, no prompts, no MCP, no hooks, no session file; Codex: read-only sandbox, no approvals, user config and rules ignored, no MCP, ephemeral), the idle limit and runaway ceiling, the section check, the Codex effort, and a `.meta` record.
+- **Runner:** run-planner.sh enforces read-only flags for both CLIs (Claude: read tools only, plan mode, no prompts, no MCP, no hooks, no session file; Codex: read-only sandbox, no approvals, user config and rules ignored, no MCP, ephemeral), the idle limit and runaway ceiling, the section check, the model tier and effort, and a `.meta` record.
 
 ## Risk list
 
@@ -46,7 +46,7 @@ The finished work may be reviewed by general-review, so the plan applies its rul
 
 ## Calling the advisor
 
-`run-planner.sh <claude|codex> <repo dir> <prompt file> <out file> <idle seconds> "<sections>" [effort]`, with absolute paths, the advisor's side (`codex` on a Claude host, `claude` on a Codex host), idle 300 for Claude and 600 for Codex (it prints nothing while it reasons), Codex effort `high` for both opinions. `<sections>` is whole heading lines, each with its `## ` prefix, copied from steps 3 and 5 (`"## Direction=agree,agree with changes,disagree|## Risks|## Missing|## Change"`); bare names make a valid answer fail with exit 3 "missing heading line".
+`run-planner.sh <claude|codex> <repo dir> <prompt file> <out file> <idle seconds> "<sections>" [effort] [tier]`, with absolute paths, the advisor's side (`codex` on a Claude host, `claude` on a Codex host), idle 300 for Claude and 600 for Codex (it prints nothing while it reasons), effort `medium` and tier `top` for both opinions (both are the defaults; `high` only when the user asked for it, and `middle` for a routine plan review; see the `model-budget` skill). `<sections>` is whole heading lines, each with its `## ` prefix, copied from steps 3 and 5 (`"## Direction=agree,agree with changes,disagree|## Risks|## Missing|## Change"`); bare names make a valid answer fail with exit 3 "missing heading line".
 
 - **Claude Code host:** run it with Bash in the background (`run_in_background`); a foreground call is killed at 10 minutes. Wait inside the turn as [host-lifecycle.md](../workflow-runner/references/host-lifecycle.md) says.
 - **Codex host:** a sub-agent's sandbox hides the Claude login, so the runner must run outside it. One-time setup in `~/.codex/rules/default.rules` (real absolute home path, no `~`):

@@ -57,6 +57,7 @@ import { loadAssignment, ownWorkerGroups } from '../teams/store.js'
 import { TEAM_PATH, type TeamHooks } from '../teams/types.js'
 import { ensureMemberWorktree, headOf } from '../teams/worktrees.js'
 import { buildClaudeSettings, buildCodexHookOverrides } from './worker-config.js'
+import { codexModel, type CodexModel } from '../engine/model-budget.js'
 import { buildClaudeArgs, buildCodexArgs, buildWorkerEnv, claudeUserLine } from './worker.js'
 import { browserEnv, createExtensionTokens } from './extension-token.js'
 import { isSiblingWorktree } from '../worker-env/resolve.js'
@@ -356,7 +357,7 @@ export async function startAutonomousRuntime(options: AutonomousRuntimeOptions):
   }
 }
 
-export type SpawnSetup = { claudeBin: string; codexBin: string; hookCommand: string; hookUrl: string }
+export type SpawnSetup = { claudeBin: string; codexBin: string; hookCommand: string; hookUrl: string; codexModel?: CodexModel }
 
 /**
  * A turn's spawn plan with the envs resolved for its folder on this laptop.
@@ -371,9 +372,11 @@ export async function planTurnWithEnv(setup: SpawnSetup, envs: Pick<SessionEnvs,
     envs.forget(task.id)
     return buildSpawnPlan(setup, params)
   }
+  // A member's model is the user's own choice; only an unchosen Codex one is looked up.
+  const picked = params.account.client === 'codex' && params.subject.model === null ? await (setup.codexModel ?? codexModel)('middle', params.account.env) : undefined
   const resolved = await envs.forSession({ taskId: task.id, threadRef, cwd: turnCwd(params.context, params.subject), track: params.subject.assignment === undefined })
   if (resolved.kind === 'unreadable') return { kind: 'env_unreadable', reason: resolved.reason }
-  return buildSpawnPlan(setup, params, resolved.env)
+  return buildSpawnPlan(setup, picked === undefined ? params : { ...params, codexModel: picked }, resolved.env)
 }
 
 /**
@@ -399,7 +402,7 @@ export function buildSpawnPlan(setup: SpawnSetup, params: SpawnPlanParams, resol
     return {
       bin: setup.claudeBin,
       // Only a turn that takes messages mid-turn needs to hear which ones the chat read.
-      args: buildClaudeArgs({ brief, settingsJson: buildClaudeSettings({ hookCommand: setup.hookCommand, allTools: readOnly || freeModel }), ...flags, ...(context.inbox ? { replayInput: true } : {}) }),
+      args: buildClaudeArgs({ brief, settingsJson: buildClaudeSettings({ hookCommand: setup.hookCommand, allTools: readOnly || freeModel }), ...flags, freeModel, ...(context.inbox ? { replayInput: true } : {}) }),
       input: claudeUserLine(context.prompt),
       cwd,
       env,
@@ -408,7 +411,7 @@ export function buildSpawnPlan(setup: SpawnSetup, params: SpawnPlanParams, resol
   return {
     bin: setup.codexBin,
     // codex has no appended system prompt: the brief leads the prompt.
-    args: buildCodexArgs({ prompt: `${brief}\n\n${context.prompt}`, overrides: buildCodexHookOverrides({ hookCommand: setup.hookCommand }), ...flags }),
+    args: buildCodexArgs({ prompt: `${brief}\n\n${context.prompt}`, overrides: buildCodexHookOverrides({ hookCommand: setup.hookCommand }), ...(params.codexModel !== undefined ? { model: params.codexModel } : {}), ...flags }),
     cwd,
     env,
   }

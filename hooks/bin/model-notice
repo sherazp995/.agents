@@ -1,0 +1,28 @@
+#!/usr/bin/env python3
+"""At the start of a chat, name any model family the policy does not place yet (skill: model-budget)."""
+import json
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'skills' / 'model-budget' / 'scripts'))
+import models  # noqa: E402
+
+
+def verdict():
+    found = models.unplaced()
+    if not found:
+        return None
+    names = ', '.join(f'{family} ({client})' for client, family in found)
+    return {'context': f'model-budget: new model family not placed by the policy: {names}. It is refused until placed. '
+                       'Tell the user and ask where it goes (cheapest, middle, top, banned or unused); then edit '
+                       '~/.agents/skills/model-budget/policy.json.'}
+
+
+if __name__ == '__main__':
+    try:
+        sys.stdin.read()
+        result = verdict()
+        if result:
+            print(json.dumps(result))
+    except Exception as error:  # never block a chat from starting
+        print(f'model-notice: {error}', file=sys.stderr)

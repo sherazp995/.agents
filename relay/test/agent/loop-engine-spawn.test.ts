@@ -117,6 +117,8 @@ describe('runClaudeEngine: argv and environment (gate fix, High 3)', () => {
     const call = spawnCalls[0]
     if (!call) throw new Error('expected exactly one spawn call')
 
+    expect(call.args.join(' ')).toContain('--model sonnet --effort medium')
+
     // Never in argv, whole or in part.
     expect(call.args).not.toContain(secretLikePrompt)
     expect(call.args.join(' ')).not.toContain('sk-should-never-appear-in-argv')

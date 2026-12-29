@@ -84,6 +84,19 @@ describe('FR-CODE-25: each failure mode is its own outcome', () => {
     expect(outcome.kind).toBe('refused')
   })
 
+  it('starts the engine on the ordinary model and effort', async () => {
+    let args: readonly string[] = []
+    const { deps } = harness({})
+    await runEngine({ repo: repo(), worktreePath: '/w', task: 'x' }, {
+      ...(deps as object),
+      run: async (request: { args: readonly string[] }) => {
+        args = request.args
+        return { outcome: 'ran', exitCode: 0, stdout: 'done', stderr: '', timedOut: false, rules: {} }
+      },
+    } as never)
+    expect(args.join(' ')).toContain('--model sonnet --effort medium')
+  })
+
   it('reports COMPLETED for an ordinary successful run', async () => {
     const { deps } = harness({ outcome: 'ran', exitCode: 0, stdout: 'Added the thing.', stderr: '', timedOut: false, rules: {} })
 

@@ -37,7 +37,8 @@ These are built into Claude Code. In Codex, do the same work directly or with a 
 
 ## Working across Claude and Codex
 
-- **Second opinion from the other model:** from Claude, `codex exec --sandbox read-only -` with the prompt on stdin; from Codex, `claude -p "<prompt>"`. Treat its findings as candidates and re-prove them.
+- **Second opinion from the other model:** from Claude, `codex exec -m "$(python3 ~/.agents/skills/model-budget/scripts/models.py resolve codex middle)" -c model_reasoning_effort=medium --sandbox read-only -` with the prompt on stdin; from Codex, `claude -p --model sonnet --effort medium "<prompt>"`. Treat its findings as candidates and re-prove them.
+- **Which model and effort:** every start names both (`model-budget` skill).
 - **Several models on one task:** the `llm-council` skill (independent opinions, then a synthesis) and the `work-council` skill (Claude and Codex as one team: one plan shaped by both, each builds its own parts, each reviews the other, both sign off).
 - **Handing work to another session or agent:** `agents-hub handoff <agent> <session>` writes a brief the other side can read; long-running parallel builds each get their own git worktree.
 - **Shared state:** every session reads and writes the same memory (`agents-hub memory`) and can search every other session's chats (`agents-hub search`).

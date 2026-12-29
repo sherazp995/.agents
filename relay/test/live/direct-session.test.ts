@@ -37,6 +37,10 @@ describe('the invocation is a plain session, not Relay wearing its clothes', () 
     expect(args.join(' ')).not.toContain('--allowedTools')
   })
 
+  it('names the ordinary model and effort, leaving the session its own settings otherwise', () => {
+    expect(buildDirectArgs({ cwd: '/work', message: 'hi' }).join(' ')).toContain('--model sonnet --effort medium')
+  })
+
   it('uses stream-json with --verbose, which the CLI requires', () => {
     expect(buildDirectArgs({ cwd: '/work', message: 'hi' })).toEqual(
       expect.arrayContaining(['--output-format', 'stream-json', '--verbose']),

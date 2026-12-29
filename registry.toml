@@ -74,6 +74,9 @@ hooks = [
   { name = "done-check", event = "Stop", kind = "command", matcher = "", timeout = 30 },
   { name = "git-guard", event = "PreToolUse", kind = "command", matcher = "Bash" },
   { name = "no-remote-writes", event = "PreToolUse", kind = "command", matcher = "Bash|Monitor|mcp__.*|Artifact.*" },
+  { name = "model-guard", event = "PreToolUse", kind = "command", matcher = "Agent|Task|Workflow", fail_closed = true },
+  { name = "model-guard-run", event = "PreToolUse", kind = "command", matcher = "" },
+  { name = "model-notice", event = "SessionStart", kind = "command", matcher = "", timeout = 10 },
   { name = "spec-guard", event = "PostToolUse", kind = "command", matcher = "Write|Edit|MultiEdit" },
   { name = "plan-guard", event = "PostToolUse", kind = "command", matcher = "Write|Edit|MultiEdit|Bash" },
   { name = "agents-sync", event = "SessionStart", kind = "command", matcher = "", timeout = 15 },
@@ -98,7 +101,7 @@ local_shared = ["hooks.json", "prompts", "rules"]  # hooks step keeps writing ho
 # shared keys come from local/codex/config.shared.toml (see shared_config above).
 separate = ["auth.json", "config.toml"]
 shared_config = [
-  "model", "model_reasoning_effort", "service_tier", "approvals_reviewer", "project_doc_max_bytes",
+  "model_reasoning_effort", "service_tier", "approvals_reviewer", "project_doc_max_bytes",
   "marketplaces", "plugins",
 ]
 memory = "agents-hub memory show / add (instructions in AGENTS.md)"
@@ -107,6 +110,9 @@ hooks = [
   { name = "done-check", event = "Stop", kind = "command", matcher = "", timeout = 30 },
   { name = "git-guard", event = "PreToolUse", kind = "command", matcher = "Bash" },
   { name = "no-remote-writes", event = "PreToolUse", kind = "command", matcher = "Bash" },
+  { name = "model-guard", event = "PreToolUse", kind = "command", matcher = "Agent|.*spawn_agent", fail_closed = true },
+  { name = "model-guard-run", event = "PreToolUse", kind = "command", matcher = "" },
+  { name = "model-notice", event = "SessionStart", kind = "command", matcher = "", timeout = 10 },
   { name = "spec-guard", event = "PostToolUse", kind = "command", matcher = "apply_patch" },
   { name = "plan-guard", event = "PostToolUse", kind = "command", matcher = "apply_patch|Bash" },
   { name = "agents-sync", event = "SessionStart", kind = "command", matcher = "", timeout = 15 },

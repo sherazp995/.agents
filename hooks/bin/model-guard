@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""Refuse a helper that would start without an allowed model and effort (skill: model-budget).
+
+Runs before Claude's `Agent` and `Workflow` tools and Codex's `spawn_agent`. A Workflow script
+starts its agents itself, where no hook runs, so a guard is added to the script that refuses an
+`agent()` call at the moment it is made.
+
+Reads the normalized hook event (see ../adapters/run.py) and returns the adapter's verdict.
+"""
+import json
+from pathlib import Path
+import re
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'skills' / 'model-budget' / 'scripts'))
+import grants  # noqa: E402
+import models  # noqa: E402
+
+FORK = 'a fork copies the chat and cannot name a model. Start a normal agent instead'
+SHIM = '''
+;{
+  const __mgAgent = agent
+  const __mg = %(rules)s
+  agent = async (prompt, options = {}) => {
+    const name = String(options.model || '').replace(/\\[\\w+\\]$/, '')
+    const id = /claude-([a-z]+)-/.exec(name + '-')
+    const family = id ? id[1] : name
+    if (!__mg.families.includes(__mg.aliases[family] || family) || !__mg.efforts.includes(String(options.effort))) {
+      const why = `model-guard: agent "${options.label || 'unnamed'}" refused: model ${options.model || 'not named'}, ` +
+        `effort ${options.effort || 'not named'}. ` + __mg.advice
+      log(why)
+      throw new Error(why)
+    }
+    return __mgAgent(prompt, options)
+  }
+  // A nested workflow() gets its own unguarded agent(), so it is refused.
+  workflow = async () => {
+    const why = 'model-guard: nested workflow() cannot be checked. Call agent() in this script instead.'
+    log(why)
+    throw new Error(why)
+  }
+}
+'''
+USES_AGENTS = re.compile(r'\b(agent|workflow)\b')
+
+
+def deny(reason):
+    return {'decision': 'deny', 'reason': 'model-guard: ' + reason}
+
+
+def permitted(event):
+    return grants.for_chat(event['agent'], event.get('session_id'), event.get('transcript_path'))
+
+
+def allowed_by(sentences):
+    return {'notice': 'model-guard: allowed by your message: ' + '; '.join(f'“{s}”' for s in sentences)}
+
+
+def check_start(event, model, effort, retry_hint=''):
+    client = event['agent']
+    problem, needed = models.check(client, model, effort)
+    sentences = []
+    if problem and model and effort:
+        given = permitted(event)
+        problem, needed = models.check(client, model, effort, given)
+        sentences = sorted({given[name] for name in needed})
+    if problem:
+        return deny(f'{problem}. {models.advice(client)}{retry_hint}')
+    return allowed_by(sentences) if sentences else None
+
+
+def check_agent(event):
+    data = event.get('input') or {}
+    if event['agent'] == 'claude':
+        if data.get('subagent_type') == 'fork':
+            return deny(f'{FORK}, with `model` and `effort`. {models.advice("claude")}')
+        return check_start(event, data.get('model'), data.get('effort'), ' Set `model` and `effort` on the call.')
+    hint = ' Set `model`, `reasoning_effort` and fork_turns "none" on the call.'
+    if data.get('fork_turns') != 'none':
+        return deny(f'{FORK}: set fork_turns "none". {models.advice("codex")}{hint}')
+    return check_start(event, data.get('model'), data.get('reasoning_effort'), hint)
+
+
+def saved_workflow(name, cwd):
+    for folder in (Path(cwd) / '.claude' / 'workflows', Path.home() / '.claude' / 'workflows'):
+        for suffix in ('.js', '.mjs'):
+            path = folder / f'{name}{suffix}'
+            if path.is_file():
+                return path
+    return None
+
+
+def after_meta(script):
+    """Where the `export const meta = {...}` literal ends, else None."""
+    start = re.search(r'export\s+const\s+meta\s*=\s*\{', script)
+    if not start:
+        return None
+    depth, quote, i = 1, None, start.end()
+    while i < len(script) and depth:
+        char = script[i]
+        if quote:
+            if char == '\\':
+                i += 1
+            elif char == quote:
+                quote = None
+        elif char in '"\'`':
+            quote = char
+        elif script.startswith('//', i):
+            i = script.find('\n', i) % (len(script) + 1)
+            continue
+        elif script.startswith('/*', i):
+            end = script.find('*/', i)
+            i = len(script) if end < 0 else end + 2
+            continue
+        elif char == '{':
+            depth += 1
+        elif char == '}':
+            depth -= 1
+        i += 1
+    if depth:
+        return None
+    return i + 1 if script[i:i + 1] == ';' else i
+
+
+def check_workflow(event):
+    data = event.get('input') or {}
+    path = data.get('scriptPath') or (not data.get('script') and data.get('name')
+                                      and saved_workflow(data['name'], event.get('cwd') or '.'))
+    if path:
+        try:
+            script = Path(path).expanduser().read_text()
+        except OSError as error:
+            return deny(f'the workflow script cannot be read ({error}), so its agents cannot be checked.')
+    else:
+        script = data.get('script')
+    if not script:
+        return deny('this workflow has no script file the check can read (a built-in or plugin workflow), so its '
+                    'agents cannot be checked. Pass the script itself, with `model` and `effort` on every agent().')
+    if not USES_AGENTS.search(script):
+        return None
+    if re.search(r'\bagent\s*\(', script) and not (re.search(r'\bmodel\b', script) and
+                                                   re.search(r'\beffort\b', script)):
+        return deny(f'name `model` and `effort` on every agent() call in the script. {models.advice("claude")}')
+    end = after_meta(script)
+    if end is None:
+        return deny('the script has no `export const meta = {...}` the check can find, so it cannot be guarded.')
+    given = permitted(event)
+    rules = {'families': sorted(models.allowed_families('claude', given)),
+             'efforts': sorted(models.allowed_efforts(given)),
+             'aliases': models.policy()['claude']['aliases'], 'advice': models.advice('claude')}
+    guarded = script[:end] + SHIM % {'rules': json.dumps(rules)} + script[end:]
+    changed = {key: value for key, value in data.items() if key not in ('scriptPath', 'name')}
+    verdict = {'updated_input': {**changed, 'script': guarded}}
+    extra = [sentence for name, sentence in given.items()
+             if name in rules['families'] or name in rules['efforts']]
+    return {**verdict, **(allowed_by(sorted(set(extra))) if extra else {})}
+
+
+def verdict(event):
+    tool = event.get('tool') or ''
+    if tool == 'Workflow':
+        return check_workflow(event)
+    if tool in ('Agent', 'Task') or tool.endswith('spawn_agent'):
+        return check_agent(event)
+    return None
+
+
+if __name__ == '__main__':
+    result = verdict(json.loads(sys.stdin.read() or '{}'))
+    if result:
+        print(json.dumps(result))

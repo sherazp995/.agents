@@ -1,3 +1,6 @@
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 import { classifyBlocked, type Account, type CooldownStore } from '../../src/autonomous/accounts.js'
@@ -332,5 +335,22 @@ describe('deliverViaCourier across the Claude logins agents-hub lists', () => {
     const outcome = await deliverViaCourier(request(), { spawnCourier: run.spawnCourier, accounts: { readAccounts: async () => LOGINS, cooldowns: cooldowns() } })
 
     expect(outcome).toEqual({ outcome: 'not_delivered', reason: 'no Claude login could run the courier (claude: auth; claude1: auth; claude2: auth)' })
+  })
+})
+
+describe("the courier's own process", () => {
+  it('runs on the cheapest model at low effort, named before the tool list that takes all that follows', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'relay-fake-claude-'))
+    writeFileSync(join(dir, 'claude'), `#!/bin/sh\nprintf '%s ' "$@" > '${join(dir, 'args')}'\ncat >/dev/null\necho '${COURIER_DELIVERED} peer'\n`)
+    chmodSync(join(dir, 'claude'), 0o755)
+    const path = process.env.PATH
+    process.env.PATH = `${dir}:${path}`
+    try {
+      await deliverViaCourier(request(), {})
+      expect(readFileSync(join(dir, 'args'), 'utf8')).toContain('-p --model haiku --effort low --allowedTools')
+    } finally {
+      process.env.PATH = path
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

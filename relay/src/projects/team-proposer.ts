@@ -49,6 +49,7 @@ import {
   type TeamProposer,
 } from './proposals.js'
 import { getProject, listMembers, localProjectFolder, listPersonas, StoreConflict, type Persona, type Project, type TeamMember } from './store.js'
+import { CLAUDE_ORDINARY } from '../engine/model-budget.js'
 
 export const DEFAULT_PROPOSAL_BUDGET_MS = 10 * 60 * 1000
 /** Twelve members with 8 KB personas, escaped in Claude's JSON envelope, fit well under this. */
@@ -158,6 +159,7 @@ export function buildProposerArgs(repos: readonly ProposerRepo[]): string[] {
   const settings = { disableAllHooks: true, permissions: { deny: offLimitsDenyRules(repos) } }
   return [
     '-p',
+    ...CLAUDE_ORDINARY,
     '--output-format',
     'json',
     '--tools',

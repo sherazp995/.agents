@@ -87,6 +87,8 @@ export function readOnlySubject(task: TurnRequestContext['task']): TurnSubject {
 }
 
 export type SpawnPlanParams = {
+  /** Today's Codex model for this login, when the subject names none. */
+  codexModel?: string
   context: TurnRequestContext
   subject: TurnSubject
   account: Account

@@ -34,10 +34,12 @@ const setup = (t, options = {}) => {
   return { dir, rt, calls, logs }
 }
 const flag = (call, name) => call.args[call.args.indexOf(name) + 1]
+// Every agent names an allowed model and effort, or it is refused.
+const NAMED = { model: 'haiku', effort: 'low' }
 
 test('a Plan agent runs read-only and returns the structured output', async (t) => {
   const { rt, calls } = setup(t)
-  const out = await rt.agent('judge', { agentType: 'Plan', model: 'opus', schema: { type: 'object', properties: { ok: { type: 'boolean' } } } })
+  const out = await rt.agent('judge', { agentType: 'Plan', model: 'opus', effort: 'medium', schema: { type: 'object', properties: { ok: { type: 'boolean' } } } })
   assert.deepEqual(out, { ok: true })
   const [call] = calls()
   assert.equal(flag(call, '--permission-mode'), 'plan')
@@ -57,20 +59,28 @@ test('a default agent runs in auto mode and returns its text', async (t) => {
 
 test('a finished agent logs its tokens by billing class and its cost', async (t) => {
   const { rt, logs } = setup(t)
-  assert.equal(await rt.agent('USAGE'), 'counted')
+  assert.equal(await rt.agent('USAGE', NAMED), 'counted')
   assert.ok(logs.some((l) => l.endsWith(': done (in 10, cache write 200, cache read 3000, out 40, $0.0125)')))
+})
+
+test('an agent without an allowed model and effort is refused before anything is created', async (t) => {
+  const { dir, rt, calls } = setup(t)
+  await assert.rejects(rt.agent('unnamed', { isolation: 'worktree' }), /refused: no model is named/)
+  await assert.rejects(rt.agent('costly', { model: 'opus', effort: 'high' }), /high effort is above/)
+  assert.equal(calls().length, 0)
+  assert.equal(existsSync(join(dir, '.claude', 'worktrees')), false)
 })
 
 test('a failed or erroring agent returns null', async (t) => {
   const { rt, logs } = setup(t)
-  assert.equal(await rt.agent('FAIL_EXIT'), null)
-  assert.equal(await rt.agent('FAIL_ERROR'), null)
+  assert.equal(await rt.agent('FAIL_EXIT', NAMED), null)
+  assert.equal(await rt.agent('FAIL_ERROR', NAMED), null)
   assert.ok(logs.some((l) => l.includes('Not logged in')))
 })
 
 test('a worktree agent gets its own worktree, removed when it changed nothing', async (t) => {
   const { dir, rt, calls } = setup(t)
-  await rt.agent('builder', { isolation: 'worktree' })
+  await rt.agent('builder', { ...NAMED, isolation: 'worktree' })
   const [call] = calls()
   assert.equal(call.cwd, join(dir, '.claude', 'worktrees', 'wf_test1234-001-1'))
   assert.equal(flag(call, '--permission-mode'), 'bypassPermissions')
@@ -80,7 +90,7 @@ test('a worktree agent gets its own worktree, removed when it changed nothing', 
 
 test('a worktree agent that changed files keeps its worktree and branch', async (t) => {
   const { dir, rt } = setup(t)
-  await rt.agent('WRITE_FILE', { isolation: 'worktree' })
+  await rt.agent('WRITE_FILE', { ...NAMED, isolation: 'worktree' })
   const path = join(dir, '.claude', 'worktrees', 'wf_test1234-001-1')
   assert.equal(existsSync(join(path, 'made-by-agent.txt')), true)
   assert.match(git(dir, 'branch', '--list', 'worktree-*'), /worktree-wf_test1234-001-1/)
@@ -144,7 +154,7 @@ test('second-opinion runs one read-only Claude agent and returns its text', (t) 
   const { dir, calls } = setup(t)
   const { status, stdout } = runCli(dir, [secondOpinionScript, '--args', '{"prompt":"Review this plan."}'])
   assert.equal(status, 0)
-  assert.deepEqual(JSON.parse(stdout).result, { text: 'text from default' })
+  assert.deepEqual(JSON.parse(stdout).result, { text: 'text from sonnet' })
   const [call] = calls()
   assert.equal(flag(call, '--permission-mode'), 'plan')
   assert.equal(call.prompt, 'Review this plan.')
@@ -161,14 +171,14 @@ test('second-opinion rejects a missing prompt without starting an agent', (t) =>
 // These cover role selection, forced termination, inherited pipes, and cancellation separately.
 test('specialist agents use the installed Claude agent definition', async (t) => {
   const { rt, calls } = setup(t)
-  await rt.agent('review', { agentType: 'principal-rails-engineer' })
+  await rt.agent('review', { ...NAMED, agentType: 'principal-rails-engineer' })
   assert.equal(flag(calls()[0], '--agent'), 'principal-rails-engineer')
 })
 
 for (const prompt of ['IGNORE_TERM', 'DESCENDANT']) {
   test(`timeout bounds ${prompt} and rejects premature success`, { timeout: 4000 }, async (t) => {
     const { rt, logs } = setup(t, { timeoutMs: 300, graceMs: 100 })
-    assert.equal(await rt.agent(prompt), null)
+    assert.equal(await rt.agent(prompt, NAMED), null)
     assert.ok(logs.some((line) => line.includes('timed out after 300ms')))
     assert.equal(logs.some((line) => line.endsWith(': done')), false)
   })
@@ -177,7 +187,7 @@ for (const prompt of ['IGNORE_TERM', 'DESCENDANT']) {
 test('early stdin closure returns null without an unhandled pipe error', async (t) => {
   const { rt } = setup(t)
   process.env.FAKE_CLOSE_STDIN = '1'
-  try { assert.equal(await rt.agent('x'.repeat(2 * 1024 * 1024)), null) }
+  try { assert.equal(await rt.agent('x'.repeat(2 * 1024 * 1024), NAMED), null) }
   finally { delete process.env.FAKE_CLOSE_STDIN }
 })
 

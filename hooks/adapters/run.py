@@ -5,7 +5,7 @@ Reads the agent's native hook payload on stdin, passes the script a normalized
 event, and translates the script's verdict back into the agent's native format.
 
 Normalized event (stdin of the script):
-  {"event", "agent", "profile", "cwd", "session_id", "tool", "input"}
+  {"event", "agent", "profile", "cwd", "session_id", "tool", "input", "model", "effort", "agent_id", ...}
 Script verdict (stdout, optional): {"decision": "deny", "reason": "..."}
 An empty stdout means allow.
 
@@ -16,7 +16,8 @@ hooks run with --fail-closed: any such failure denies the tool call instead.
 Usage: run.py <agent> <script-name> [--fail-closed] [--timeout SECONDS]
 
 A script may add {"context": "..."}: extra instructions for the agent (with a deny they are
-appended to the reason). A script may also answer {"decision": "ask", ...}: Claude Code then asks the user to approve
+appended to the reason), {"notice": "..."}: a line the user sees, and {"updated_input": {...}}: the
+tool input to run instead (Claude; the tool's own permission check still applies). A script may also answer {"decision": "ask", ...}: Claude Code then asks the user to approve
 the tool call; agents without that ability (Codex) get a deny saying only the user can approve.
 """
 import json
@@ -71,6 +72,10 @@ def normalize(agent, native):
         'session_id': native.get('session_id'),
         'tool': native.get('tool_name'),
         'input': tool_input(native),
+        # The model and effort the calling agent runs on, and which helper it is (none: the main chat).
+        'model': native.get('model'),
+        'effort': (native.get('effort') or {}).get('level'),
+        'agent_id': native.get('agent_id'),
         # Stop events: where the conversation is, and whether a hook already sent the agent back.
         'transcript_path': native.get('transcript_path'),
         # After a tool ran: what it reported (for example the file before a Write).
@@ -144,25 +149,28 @@ def main(argv):
             return 0
         verdict = {'decision': 'deny', 'reason': f'{script_name} could not check this command ({error}); '
                                                  'blocked to be safe. Fix the hook or retry.'}
-    decision = verdict.get('decision')
-    context = verdict.get('context')
-    if context and decision != 'deny':
-        # Extra instructions for the agent (for example a skill to follow), nothing blocked.
-        print(json.dumps({'hookSpecificOutput': {'hookEventName': native.get('hook_event_name', ''),
-                                                 'additionalContext': context}}))
-        return 0
-    if context:
-        verdict = {**verdict, 'reason': verdict.get('reason', '') + '\n\n' + context}
-    if decision == 'ask' and native.get('hook_event_name') == 'PreToolUse' and agent in ASK_CAPABLE:
-        print(json.dumps({'hookSpecificOutput': {
-            'hookEventName': 'PreToolUse', 'permissionDecision': 'ask',
+    decision, context = verdict.get('decision'), verdict.get('context')
+    extra = {key: value for key, value in (('additionalContext', context),
+                                           ('updatedInput', verdict.get('updated_input'))) if value}
+    notice = {'systemMessage': verdict['notice']} if verdict.get('notice') else {}
+    event = native.get('hook_event_name', '')
+    if decision == 'ask' and event == 'PreToolUse' and agent in ASK_CAPABLE:
+        print(json.dumps({**notice, 'hookSpecificOutput': {
+            **extra, 'hookEventName': event, 'permissionDecision': 'ask',
             'permissionDecisionReason': verdict.get('reason', 'A shared hook asks for approval.')}}))
         return 0  # the agent shows the user an approval prompt; JSON is only read on exit 0
     if decision == 'ask':
         verdict = {**verdict, 'reason': verdict.get('reason', '') + ' Ask the user; if they agree, they run it'
                                                                   ' themselves (this agent cannot approve it).'}
     elif decision != 'deny':
+        # Nothing blocked: extra instructions, a changed tool input or a line for the user.
+        if extra:
+            notice['hookSpecificOutput'] = {'hookEventName': event, **extra}
+        if notice:
+            print(json.dumps(notice))
         return 0
+    if context:
+        verdict = {**verdict, 'reason': verdict.get('reason', '') + '\n\n' + context}
     print(json.dumps(native_verdict(native, verdict)))
     print(verdict.get('reason', 'Blocked by a shared hook.'), file=sys.stderr)
     return 2

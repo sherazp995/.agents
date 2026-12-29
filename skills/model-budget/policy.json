@@ -1,0 +1,21 @@
+{
+  "_comment": "Families and effort levels only, never model versions. Edit this to place a new family.",
+  "efforts": ["low", "medium"],
+  "effort_ladder": ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"],
+  "claude": {
+    "small": "haiku",
+    "middle": "sonnet",
+    "top": "opus",
+    "banned": ["fable"],
+    "unused": [],
+    "aliases": {"best": "opus", "opusplan": "opus"}
+  },
+  "codex": {
+    "small": "luna",
+    "middle": "sol",
+    "top": "astra",
+    "banned": [],
+    "unused": ["terra"],
+    "aliases": {}
+  }
+}

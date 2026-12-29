@@ -44,7 +44,7 @@ interpreter.ensure(str(Path(__file__).resolve()))
 
 import tomllib  # noqa: E402  (3.11+, so only after ensure() has switched to such an interpreter)
 
-from agents_hub import accounts, memory, registry, relocate, scope, shared_config, tomledit, wiring  # noqa: E402
+from agents_hub import accounts, memory, model_defaults, registry, relocate, scope, shared_config, tomledit, wiring  # noqa: E402
 from agents_hub.paths import Paths  # noqa: E402
 from agents_hub.wiring import MARKER, MCP_KEY, MCP_SERVERS, is_provision_hook, mcp_server  # noqa: E402,F401
 
@@ -785,6 +785,27 @@ class Installer:
             self.change(f'write {relocate.tilde(state_path, self.home)}',
                         lambda: write_json(state_path, {'_comment': MARKER, 'keys': entries}))
 
+    def model_default(self, client):
+        """Each Codex login starts on the newest middle model in its own catalog
+        (agents_hub/model_defaults.py); the scheduled job keeps it current."""
+        if client['name'] != 'codex':
+            return
+        for login in model_defaults.logins(self.home, HUB):
+            shown = relocate.tilde(login / 'config.toml', self.home)
+            try:
+                planned = model_defaults.plan(login, HUB)
+            except (OSError, ValueError) as error:
+                self.conflicts.append(f'{shown}: default model not set ({error})')
+                continue
+            if planned is None:
+                self.notes.append(f'{shown}: default model left alone, its model list offers no middle model')
+                continue
+            change, edited, model = planned
+            if change or not (login / model_defaults.STATE).exists():
+                what = change or f'record that model = "{model}" is checked'
+                self.change(f'{shown}: {what}', lambda l=login, e=edited, m=model: model_defaults.write(
+                    l, e, m, self.backup_dir() / 'codex-model'))
+
     # command line and scheduler
 
     def cli(self):
@@ -895,6 +916,7 @@ class Installer:
                 self.permissions(client)
                 self.local_shared(client)  # again, for a settings.json or hooks.json they just created
                 self.shared_config(client)
+                self.model_default(client)  # after shared_config, which drops the shared model
                 self.mcp(client)
         self.claude_memory()
         self.skill_dirs()

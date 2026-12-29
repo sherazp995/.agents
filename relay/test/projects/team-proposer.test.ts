@@ -144,7 +144,7 @@ describe('the team proposal runner', () => {
       disableAllHooks: true,
       permissions: { deny: [`Read(/${env.dir}/.env)`, `Read(/${env.dir}/.env/**)`, `Read(/${env.dir}/secrets)`, `Read(/${env.dir}/secrets/**)`] },
     }
-    expect(args).toEqual(['-p', '--output-format', 'json', '--tools', 'Read,Grep,Glob', '--permission-mode', 'plan', '--setting-sources', 'user', '--strict-mcp-config', '--settings', JSON.stringify(settings), '--json-schema', JSON.stringify(PROPOSAL_ANSWER_SCHEMA)])
+    expect(args).toEqual(['-p', '--model', 'sonnet', '--effort', 'medium', '--output-format', 'json', '--tools', 'Read,Grep,Glob', '--permission-mode', 'plan', '--setting-sources', 'user', '--strict-mcp-config', '--settings', JSON.stringify(settings), '--json-schema', JSON.stringify(PROPOSAL_ANSWER_SCHEMA)])
     expect(args.join(' ')).not.toMatch(/bypass|dangerously|skip-permissions/i)
     expect(settings.permissions.deny[0]).toMatch(/^Read\(\/\/.+\/\.env\)$/)
 

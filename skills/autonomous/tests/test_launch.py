@@ -14,6 +14,7 @@ from helpers import SKILL, make_repo, write_plan
 LAUNCHER = SKILL / 'launch.sh'
 FAKE = '''#!/bin/bash
 name=${0##*/}
+[[ "$name $1 $2" != "codex debug models" ]] || exit 0  # the launcher asks for today's models first
 python3 - "$name" "$@" <<'EOF'
 import json, os, sys, time
 record = {'name': sys.argv[1], 'argv': sys.argv[2:], 'cwd': os.getcwd(),
@@ -100,6 +101,7 @@ class LaunchTests(unittest.TestCase):
         for record in sessions.values():
             argv = record['argv']
             self.assertEqual(argv[argv.index('--permission-mode') + 1], 'bypassPermissions')
+            self.assertEqual((argv[argv.index('--model') + 1], argv[argv.index('--effort') + 1]), ('sonnet', 'medium'))
             self.assertEqual(record['env'], {'AGENTS_AUTONOMOUS_RUN': str(run_dir),
                                              'CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS': '0'})
             settings = json.loads(Path(argv[argv.index('--settings') + 1]).read_text())
@@ -114,12 +116,16 @@ class LaunchTests(unittest.TestCase):
 
     def test_codex_runs_with_the_same_guard_when_claude_is_missing(self):
         self.fakes('codex', 'relay')
-        result, _ = self.launch(write_plan(self.root / 'a.md', self.repo))
+        home = self.root / 'codex-home'
+        home.mkdir()
+        (home / 'models_cache.json').write_text('{"models": [{"slug": "gpt-9-sol", "visibility": "list"}]}')
+        result, _ = self.launch(write_plan(self.root / 'a.md', self.repo), CODEX_HOME=str(home))
         self.assertEqual(result.returncode, 0, result.stderr)
         argv = self.records('codex', 1)[0]['argv']
-        self.assertEqual(argv[:2], ['exec', '--dangerously-bypass-approvals-and-sandbox'])
+        self.assertEqual(argv[:6], ['exec', '-m', 'gpt-9-sol', '-c', 'model_reasoning_effort=medium',
+                                    '--dangerously-bypass-approvals-and-sandbox'])
         self.assertEqual(argv[argv.index('-C') + 1], str(self.repo))
-        overrides = [argv[i + 1] for i, a in enumerate(argv) if a == '-c']
+        overrides = [argv[i + 1] for i, a in enumerate(argv) if a == '-c'][1:]  # after the effort
         self.assertTrue(overrides[0].startswith('hooks.PreToolUse=[{matcher="Bash"'))
         self.assertIn('run.py codex no-remote-writes --fail-closed', overrides[0])
         self.assertRegex(overrides[1], r'^hooks.state=\{"/<session-flags>/config.toml:pre_tool_use:0:0"='

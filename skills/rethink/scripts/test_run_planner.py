@@ -54,7 +54,11 @@ class RunPlannerTest(unittest.TestCase):
         self.prompt = self.tmp / "prompt.md"
         self.prompt.write_text("plan it\n")
         self.out = self.tmp / "out.md"
-        self.env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", RETHINK_POLL="1")
+        # The runner asks for today's newest model; give the fake login a catalog to read.
+        home = self.tmp / "codex-home"
+        home.mkdir()
+        (home / "models_cache.json").write_text('{"models": [{"slug": "gpt-9-astra", "visibility": "list"}]}')
+        self.env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", RETHINK_POLL="1", CODEX_HOME=str(home))
 
     def run_planner(self, side, idle, sections="", **env):
         result = subprocess.run(

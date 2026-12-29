@@ -34,6 +34,7 @@ import { runSandboxed, sandboxAvailability } from '../sandbox/exec.js'
 import { startEgressProxy } from '../sandbox/proxy.js'
 import type { EgressAttempt } from '../sandbox/proxy.js'
 import type { RepoEntry } from './schema.js'
+import { CLAUDE_ORDINARY } from '../engine/model-budget.js'
 
 /** The engine binary. Named here rather than inline so the egress inventory's scan can resolve it. */
 export const ENGINE_BINARY = 'claude'
@@ -120,7 +121,7 @@ export async function runEngine(request: EngineRequest, deps: EngineDependencies
         exposeLogins: true,
       },
       command: ENGINE_BINARY,
-      args: ['-p', request.task],
+      args: ['-p', request.task, ...CLAUDE_ORDINARY],
       cwd: request.worktreePath,
       env: engineEnvironment(proxy.port),
       timeoutMs: seconds * 1000,

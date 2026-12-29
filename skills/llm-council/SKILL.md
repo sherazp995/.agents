@@ -29,7 +29,7 @@ Protocol:
 | `engineering` | Code, architecture, data, APIs, tooling, process, anything not UI/UX | Claude `opus` first-principles architect, Claude `sonnet` pragmatic shipping engineer, Claude `haiku` simplicity advocate, Codex red-teamer, Codex conventions steward |
 | `design` | UI/UX: layout, visual hierarchy, flow, navigation, component choice, copy, accessibility | Codex visual hierarchy, Codex microcopy, Codex design system, Claude `opus` interaction and information architecture, Claude `sonnet` accessibility |
 
-Codex members run `gpt-6-astra`. Codex holds the design council's visual seats and Claude the
+Codex members run Codex's newest top-tier model at medium effort. Codex holds the design council's visual seats and Claude the
 functional ones (interaction, accessibility).
 
 **Choosing the council:**
@@ -141,6 +141,6 @@ Start with one line naming the council that ran. Then render two parts, in this 
   or each council's chairman (`chairmanModel`).
 - Model and effort per stage live in `STAGE` in the same file: Claude members answer at effort
   medium, Codex relays run on haiku low, every peer reviewer is sonnet low, and the chairman is
-  opus high.
+  opus medium.
 - With fewer than two answers, the workflow returns the single answer (or a failure note)
   and skips review and synthesis.

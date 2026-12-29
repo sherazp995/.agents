@@ -18,6 +18,7 @@ import { promisify } from 'node:util'
 import { HookBridgeServer } from '../engine/hook-bridge.js'
 import type { Account } from './accounts.js'
 import { buildCodexHookOverrides } from './worker-config.js'
+import { codexModel } from '../engine/model-budget.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -97,7 +98,9 @@ export async function probeCodexAccount(params: {
   try {
     let stdout = ''
     try {
-      const args = ['exec', '--json', '--skip-git-repo-check', '--sandbox', 'read-only', ...buildCodexHookOverrides({ hookCommand: params.hookCommand }).flatMap((override) => ['-c', override]), PROBE_PROMPT]
+      // The probe only tries one command, so it takes the cheapest model.
+      const cheap = await codexModel('small', { ...params.account.env, CODEX_HOME: params.codexHome })
+      const args = ['exec', '--json', '--skip-git-repo-check', '--sandbox', 'read-only', ...(cheap !== undefined ? ['-m', cheap] : []), '-c', 'model_reasoning_effort="low"', ...buildCodexHookOverrides({ hookCommand: params.hookCommand }).flatMap((override) => ['-c', override]), PROBE_PROMPT]
       const running = execFileAsync(params.codexBin, args, {
         cwd: dir,
         encoding: 'utf8',

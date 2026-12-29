@@ -10,5 +10,5 @@ const prompt = typeof args?.prompt === 'string' ? args.prompt.trim() : ''
 if (!prompt) return { error: 'missing_prompt' }
 
 phase('Ask')
-const text = await agent(prompt, { label: 'second-opinion', phase: 'Ask', agentType: 'Plan' })
+const text = await agent(prompt, { label: 'second-opinion', phase: 'Ask', agentType: 'Plan', model: 'sonnet', effort: 'medium' })
 return typeof text === 'string' && text.trim() ? { text } : { error: 'no_answer' }

@@ -63,5 +63,40 @@ class AdapterStopTests(unittest.TestCase):
         self.assertEqual(json.loads(result.stdout), {'decision': 'block', 'reason': 'finish the tests'})
 
 
+class AdapterVerdictTests(unittest.TestCase):
+    def answer(self, verdict):
+        with tempfile.TemporaryDirectory() as tmp:
+            hooks = Path(tmp)
+            (hooks / 'adapters').mkdir()
+            (hooks / 'bin').mkdir()
+            adapter = hooks / 'adapters' / 'run.py'
+            adapter.write_text(ADAPTER.read_text())
+            script = hooks / 'bin' / 'probe'
+            script.write_text(f"#!/bin/sh\ncat <<'JSON'\n{json.dumps(verdict)}\nJSON\n")
+            script.chmod(0o755)
+            result = subprocess.run([sys.executable, str(adapter), 'claude', 'probe'], capture_output=True, text=True,
+                                    input=json.dumps({'hook_event_name': 'PreToolUse', 'tool_name': 'Workflow'}))
+            return result.returncode, json.loads(result.stdout or '{}')
+
+    def test_a_changed_input_leaves_the_permission_question_to_the_tool(self):
+        code, output = self.answer({'updated_input': {'script': 'x'}, 'notice': 'seen'})
+
+        self.assertEqual((code, output['systemMessage']), (0, 'seen'))
+        self.assertEqual(output['hookSpecificOutput'], {'hookEventName': 'PreToolUse', 'updatedInput': {'script': 'x'}})
+
+    def test_a_changed_input_and_extra_text_do_not_drop_an_ask_or_a_deny(self):
+        both = {'updated_input': {'script': 'x'}, 'context': 'read this', 'reason': 'why'}
+
+        _, asked = self.answer({**both, 'decision': 'ask'})
+        denied_code, denied = self.answer({**both, 'decision': 'deny'})
+
+        specific = asked['hookSpecificOutput']
+        self.assertEqual((specific['permissionDecision'], specific['additionalContext'], specific['updatedInput']),
+                         ('ask', 'read this', {'script': 'x'}))
+        self.assertEqual(denied_code, 2)
+        self.assertIn('read this', json.dumps(denied))
+        self.assertNotIn('updatedInput', json.dumps(denied))
+
+
 if __name__ == '__main__':
     unittest.main()

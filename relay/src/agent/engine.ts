@@ -8,6 +8,7 @@ import { spawn } from 'node:child_process'
 import { access, stat } from 'node:fs/promises'
 import { constants as fsConstants } from 'node:fs'
 import { z } from 'zod'
+import { CLAUDE_ORDINARY } from '../engine/model-budget.js'
 
 // ---------------------------------------------------------------------------
 // Capabilities
@@ -280,6 +281,7 @@ export const runClaudeEngine: Engine = (invocation) =>
   new Promise((resolve, reject) => {
     const args = [
       '-p',
+      ...CLAUDE_ORDINARY,
       '--output-format',
       'stream-json',
       '--verbose',

@@ -1,10 +1,12 @@
-import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, writeFileSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { isProvenEligible, probeCodexAccount, readCodexEligibility, writeCodexEligibility } from '../../src/autonomous/codex-probe.js'
 
 const ACCOUNT = { key: 'codex1', client: 'codex', configDir: '/h/.codex1', env: {} } as never
+
+vi.mock('../../src/engine/model-budget.js', () => ({ codexModel: async (tier: string) => (tier === 'small' ? 'gpt-9-luna' : 'gpt-9-sol') }))
 
 describe('codex eligibility', () => {
   it('counts an account only when it was proven on the installed codex version', () => {
@@ -31,6 +33,17 @@ describe('codex eligibility', () => {
     const entry = await probeCodexAccount({ account: ACCOUNT, codexBin: fake, version: 'fake 1', hookCommand: 'true', codexHome: dir })
 
     expect(entry).toMatchObject({ eligible: false, codexVersion: 'fake 1', detail: expect.stringContaining('did not gate') })
+  })
+
+  it('probes on the cheapest model at low effort', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'relay-fake-codex-'))
+    const fake = join(dir, 'codex')
+    writeFileSync(fake, `#!/bin/sh\nprintf '%s ' "$@" > '${join(dir, 'args')}'\n`)
+    chmodSync(fake, 0o755)
+
+    await probeCodexAccount({ account: ACCOUNT, codexBin: fake, version: 'fake 1', hookCommand: 'true', codexHome: dir })
+
+    expect(readFileSync(join(dir, 'args'), 'utf8')).toContain('-m gpt-9-luna -c model_reasoning_effort="low"')
   })
 
   it('closes stdin so a codex that reads it does not hang the probe', async () => {

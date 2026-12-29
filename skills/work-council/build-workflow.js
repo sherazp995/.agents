@@ -68,7 +68,8 @@ for (const p of PARTS) {
 // Fix rounds per review loop (rule 44): after the third, the disagreement goes to the user.
 const ROUNDS = 3
 const OTHER = { claude: 'codex', codex: 'claude' }
-const CODEX_MODEL = 'gpt-6-astra'
+// Today's newest top-tier Codex model, resolved when the command runs (skill: model-budget).
+const CODEX_MODEL = '"$(python3 ~/.agents/skills/model-budget/scripts/models.py resolve codex top)"'
 // --ignore-user-config drops ~/.codex/config.toml, so network access has to be on the command.
 const CODEX_NETWORK_FLAG = CODEX_NETWORK ? ' -c sandbox_workspace_write.network_access=true' : ''
 // Paths go into shell commands; a single quote in a path must not break the quoting.
@@ -194,7 +195,7 @@ const codexRelay = (task, kind) => {
     '3. Start Codex with Bash run_in_background true, after replacing WT_DIR and TMP_DIR inside the quotes with the real paths.' +
     " If a path contains a single quote, write each one as '\\'' so the quoting stays intact:\n" +
     "   W='WT_DIR'; T='TMP_DIR'; " +
-    `timeout --kill-after=30 1800 codex exec -m ${CODEX_MODEL} --sandbox ${sandbox} -c approval_policy=never --ignore-user-config --ignore-rules --ephemeral -C "$W" -o "$T/answer.md" - < "$T/prompt.md" > "$T/codex.log" 2>&1; echo $? > "$T/exit"\n` +
+    `timeout --kill-after=30 1800 codex exec -m ${CODEX_MODEL} --sandbox ${sandbox} -c model_reasoning_effort=medium -c approval_policy=never --ignore-user-config --ignore-rules --ephemeral -C "$W" -o "$T/answer.md" - < "$T/prompt.md" > "$T/codex.log" 2>&1; echo $? > "$T/exit"\n` +
     '4. Wait inside this turn; never end it while Codex runs. Run in the foreground (Bash timeout 600000 ms), with the real path:\n' +
     "   T='TMP_DIR'; timeout 590 bash -c 'until [ -f \"$0/exit\" ]; do perl -e \"select(undef,undef,undef,10)\"; done' \"$T\"; cat \"$T/exit\" 2>/dev/null || echo waiting\n" +
     '   Repeat it until it prints a number, at most 4 times. Still waiting after 4 means codexExit -1.\n' +
@@ -207,14 +208,14 @@ const codexRelay = (task, kind) => {
 
 // Model and effort per agent:
 //   agent             model    effort  why
-//   claude builder    session  session the session already chose its tier for this task
-//   claude reviewer   session  session read-only (Plan agent), the same judgement as the builder
+//   claude builder    opus     medium  a team build is offered for risky plans: the top tier
+//   claude reviewer   opus     medium  read-only (Plan agent), the same judgement as the builder
 //   codex relay       haiku    low     only runs `codex exec` and copies the answer
 //   checks runner     haiku    low     only runs the check commands and records exit codes
 const run = (model, kind, prompt, label, phaseName, schema) => {
   const opts = { label, phase: phaseName, schema }
   if (model === 'codex') return agent(codexRelay(prompt, kind), { ...opts, model: 'haiku', effort: 'low' })
-  return agent(prompt, { ...opts, agentType: kind === 'build' ? 'general-purpose' : 'Plan' })
+  return agent(prompt, { ...opts, model: 'opus', effort: 'medium', agentType: kind === 'build' ? 'general-purpose' : 'Plan' })
 }
 // A result counts only when it says the work ran: Codex reports exit 0, and a build or fix says
 // it is done. Anything else (no answer, a missing or non-zero exit, unfinished work) did not.

@@ -1,6 +1,6 @@
 # Codex second opinion
 
-Every general review gets an independent review from Codex on `gpt-6-astra`. Start it once the scope is frozen, run it in the background (Claude Code: Bash with `run_in_background`; a foreground call is killed at 10 minutes), and keep reviewing while it runs. Before the merge, wait for it inside your turn as [host-lifecycle.md](../../workflow-runner/references/host-lifecycle.md) says.
+Every general review gets an independent review from Codex (the newest middle-tier model at medium effort; the top tier, also medium, for a large or high-risk change: `model-budget`). Start it once the scope is frozen, run it in the background (Claude Code: Bash with `run_in_background`; a foreground call is killed at 10 minutes), and keep reviewing while it runs. Before the merge, wait for it inside your turn as [host-lifecycle.md](../../workflow-runner/references/host-lifecycle.md) says.
 
 **When the host is Codex,** the second opinion must come from the other model, Claude. The host is the RUNNER that runs SKILL.md as coordinator or review lead; a second-opinion reviewer started from this file is never the host and never runs this step. Use the same prompt below and ask Claude through the sibling `workflow-runner` skill's `second-opinion.js` workflow, which runs one read-only Claude agent. On this machine a Codex allow rule (`~/.codex/rules/default.rules`) runs the runner outside the sandbox, where Claude can read its login. Run these as three separate commands, from inside the repository, with absolute paths:
 
@@ -16,7 +16,7 @@ If the runner fails, or the result has an `error`, record the missing second opi
 
 Everything else in this file (candidates only, re-proof, recording the command and exit status) applies unchanged; record the model as Claude.
 
-A direct `gpt-6-astra` agent may replace the CLI; same handoff, same re-proof.
+A direct agent on the same Codex model may replace the CLI; same handoff, same re-proof.
 
 ## Command
 
@@ -29,7 +29,7 @@ mkdir -p "$REVIEW_TMP"
 cat > "$REVIEW_TMP/codex-review-<short-tag>.prompt" <<'CODEX_REVIEW_PROMPT'
 <prompt below>
 CODEX_REVIEW_PROMPT
-timeout --kill-after=30 1800 codex exec -m gpt-6-astra --sandbox read-only -c approval_policy=never --ignore-user-config --ignore-rules --ephemeral --color never -c 'model_reasoning_effort="high"' -c 'mcp_servers={}' - \
+timeout --kill-after=30 1800 codex exec -m "$(python3 ~/.agents/skills/model-budget/scripts/models.py resolve codex middle)" --sandbox read-only -c approval_policy=never --ignore-user-config --ignore-rules --ephemeral --color never -c 'model_reasoning_effort="medium"' -c 'mcp_servers={}' - \
   < "$REVIEW_TMP/codex-review-<short-tag>.prompt" \
   > "$REVIEW_TMP/codex-review-<short-tag>.log" 2>&1
 ```
@@ -37,14 +37,16 @@ timeout --kill-after=30 1800 codex exec -m gpt-6-astra --sandbox read-only -c ap
 **PR batch** (inside the lead's throwaway merged worktree, writable so Codex can run tests there; the prompt is the lead's `codex.prompt.md`):
 
 ```bash
-cd {WORKDIR}/wt && { [ -f {WORKDIR}/ruby-env.sh ] && source {WORKDIR}/ruby-env.sh; true; } && timeout --kill-after=30 1800 codex exec -C {WORKDIR}/wt -m gpt-6-astra -s workspace-write --ephemeral --color never \
-  -c 'model_reasoning_effort="high"' -c 'mcp_servers={}' -c 'shell_environment_policy.inherit="all"' \
+cd {WORKDIR}/wt && { [ -f {WORKDIR}/ruby-env.sh ] && source {WORKDIR}/ruby-env.sh; true; } && timeout --kill-after=30 1800 codex exec -C {WORKDIR}/wt -m "$(python3 ~/.agents/skills/model-budget/scripts/models.py resolve codex middle)" -s workspace-write --ephemeral --color never \
+  -c 'model_reasoning_effort="medium"' -c 'mcp_servers={}' -c 'shell_environment_policy.inherit="all"' \
   -o {WORKDIR}/codex-review.md - < {WORKDIR}/codex.prompt.md > {WORKDIR}/codex.log 2>&1
 ```
 
+For a large or high-risk change, write `resolve codex top` in place of `resolve codex middle`; effort stays medium.
+
 If `timeout` is not installed, use `gtimeout`. If neither exists, do not run Codex: record `codex: not run (no timeout tool)` as a limitation, so a stuck call can never hold the review open.
 
-**Fallback, both variants:** if the model is rejected, rerun once with `-m gpt-5.6-sol` and say so in the report. In every other failure (Codex missing, an error, a timeout, empty output), or when the fallback model also fails, do not retry: record the command, exit status and log path as a limitation and continue. In PR batch mode the lead then starts one fresh `general-purpose` agent with the same prompt as the senior-engineer reviewer, and the report says so.
+**Fallback, both variants:** if the model is rejected, rerun once with the other tier (`middle` or `top`) and say so in the report. In every other failure (Codex missing, an error, a timeout, empty output), or when the fallback model also fails, do not retry: record the command, exit status and log path as a limitation and continue. In PR batch mode the lead then starts one fresh `general-purpose` agent with the same prompt as the senior-engineer reviewer, and the report says so.
 
 ## Prompt
 

@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # One advisor call for the rethink skill: read-only, stopped only when idle or runaway, with an output check.
-# Usage: run-planner.sh claude|codex <repo dir> <prompt file> <out file> <idle seconds> [sections] [effort]
+# Usage: run-planner.sh claude|codex <repo dir> <prompt file> <out file> <idle seconds> [sections] [effort] [tier]
 #   <idle seconds>: the call is killed only when its answer, stream and log all stop growing for this long;
 #   a call that keeps producing output keeps running. RETHINK_CEILING (default 2700) caps one call's total
 #   seconds, to catch a runaway loop; RETHINK_POLL (default 10) is how often growth is checked.
-#   <effort> (codex only): low, medium or high (default high). Pass "" as <sections> to skip the check.
+#   <effort>: low, medium or high (default medium; high only when the user asked for it). Pass "" as
+#   <sections> to skip the check. <tier>: top (default, a risky plan) or middle (a routine plan review);
+#   the model is the newest of that tier today (skill: model-budget).
 #   Paths must be absolute. <sections> is a "|"-separated list. Each item is a heading line such as
 #   "## Steps" (it must appear as a whole line and its section must hold a non-blank line), or
 #   "## Verdict=approve,changes needed" (also: the section's first non-blank line, trimmed, must be
@@ -20,11 +22,13 @@ set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 die() { echo "run-planner: $*" >&2; exit 2; }
 
-[ "$#" -ge 5 ] && [ "$#" -le 7 ] || die "expected 5 to 7 arguments, got $#"
-side="$1" repo="$2" prompt="$3" out="$4" limit="$5" need="${6:-}" effort="${7:-high}"
+[ "$#" -ge 5 ] && [ "$#" -le 8 ] || die "expected 5 to 8 arguments, got $#"
+side="$1" repo="$2" prompt="$3" out="$4" limit="$5" need="${6:-}" effort="${7:-medium}" tier="${8:-top}"
 ceiling="${RETHINK_CEILING:-2700}" poll="${RETHINK_POLL:-10}"
 case "$effort" in low|medium|high) ;; *) die "effort must be low, medium or high: $effort" ;; esac
-case "$side" in claude) model="opus" ;; codex) model="gpt-6-astra" ;; *) die "unknown planner: $side" ;; esac
+case "$side" in claude|codex) ;; *) die "unknown planner: $side" ;; esac
+case "$tier" in middle|top) ;; *) die "tier must be middle or top: $tier" ;; esac
+model="$(python3 "$here/../model-budget/scripts/models.py" resolve "$side" "$tier")" || die "no $tier model for $side"
 for p in "$repo" "$prompt" "$out"; do case "$p" in /*) ;; *) die "path must be absolute: $p" ;; esac; done
 for n in "$limit" "$ceiling" "$poll"; do
   case "$n" in ''|*[!0-9]*) die "seconds must be positive integers: $n" ;; esac
@@ -73,7 +77,7 @@ trap cancel INT TERM HUP
 cd "$repo" || { check="cannot enter repo"; write_meta; exit 2; }
 
 if [ "$side" = claude ]; then
-  "$tbin" --kill-after=30 "$ceiling" claude -p --model "$model" --permission-mode plan --permission-prompts none \
+  "$tbin" --kill-after=30 "$ceiling" claude -p --model "$model" --effort "$effort" --permission-mode plan --permission-prompts none \
     --tools "Read,Grep,Glob" --strict-mcp-config --no-session-persistence --settings '{"disableAllHooks":true}' \
     --output-format stream-json --verbose --include-partial-messages < "$full" > "$stream" 2> "$log" &
 else

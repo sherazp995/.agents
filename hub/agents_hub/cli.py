@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import sys
 
-from . import accounts, handoff, index, learn, memory, scope, workstreams
+from . import accounts, handoff, index, learn, memory, model_defaults, scope, workstreams
 from .paths import Paths
 
 
@@ -167,6 +167,8 @@ def cmd_scheduled(paths, args):
         problems, notes = memory.doctor(paths, fix=True)
         record['doctor_problems'] = problems
         for line in problems + [n for n in notes if n.startswith('restored')]:
+            print(line)
+        for line in model_defaults.refresh(paths.home):
             print(line)
     except Exception as error:  # recorded, so check.py can report a broken job
         record['error'] = f'{type(error).__name__}: {error}'

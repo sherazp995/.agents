@@ -10,7 +10,7 @@ The Stop hook found a finished-looking task and wants it verified once. It does 
 ## 1. Pick who checks
 
 The data file's `Mode` line says which.
-- `code`: start one fresh read-only subagent (Claude Code: the Agent tool, general-purpose; Codex: a new subagent, or if you have none, redo the check yourself from scratch). Tell it to read the data file and this skill itself; do not paste either into its prompt. It gets only the data file's contents: the request, the change, the check commands from the plan, and the incidents.
+- `code`: start one fresh read-only subagent on the middle tier at medium effort, named on the call (`model-budget`; Claude Code: the Agent tool, general-purpose; Codex: a new subagent with `fork_turns: "none"`, or if you have none, redo the check yourself from scratch). Tell it to read the data file and this skill itself; do not paste either into its prompt. It gets only the data file's contents: the request, the change, the check commands from the plan, and the incidents.
 - `prose-only`: the change touches only prose files, so do the check yourself from the data file rather than from what you remember intending: reread the request, read the whole change and rerun the check commands.
 
 ## 2. What the check reports
