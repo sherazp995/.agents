@@ -59,6 +59,7 @@ import { ensureMemberWorktree, headOf } from '../teams/worktrees.js'
 import { buildClaudeSettings, buildCodexHookOverrides } from './worker-config.js'
 import { codexModel, type CodexModel } from '../engine/model-budget.js'
 import { buildClaudeArgs, buildCodexArgs, buildWorkerEnv, claudeUserLine } from './worker.js'
+import { flushPlanAnswers, operatorWordsEnv } from './operator-words.js'
 import { browserEnv, createExtensionTokens } from './extension-token.js'
 import { isSiblingWorktree } from '../worker-env/resolve.js'
 import type { ReaderKey } from '../worker-env/seal.js'
@@ -185,7 +186,9 @@ export async function startAutonomousRuntime(options: AutonomousRuntimeOptions):
     const threadRef = await threadRefOf(params.context.task)
     const plan = await planTurnWithEnv(spawnSetup, sessionEnvs, threadRef, params)
     // `relay live who` reads it, to show a chat only what its own channel allows.
-    return 'kind' in plan ? plan : { ...plan, env: { ...plan.env, RELAY_CHANNEL: threadRef?.split(':')[0] ?? '' } }
+    if ('kind' in plan) return plan
+    const words = operatorWordsEnv(relayHome, threadRef, { client: params.account.client, readOnly: params.context.task.readOnly })
+    return { ...plan, env: { ...plan.env, ...words, RELAY_CHANNEL: threadRef?.split(':')[0] ?? '' } }
   }
 
   const turnDeps: TurnRunnerDeps = {
@@ -287,7 +290,10 @@ export async function startAutonomousRuntime(options: AutonomousRuntimeOptions):
       ...(gate.host !== null ? { placeTurn: placeTurnHere } : {}),
       settleApprovals: (_task, lease) => settleTaskOperations(pool, lease),
       cleanupStopped,
-      sweep: () => sweepExpiredApprovals(pool, workspaceId),
+      sweep: async () => {
+        await sweepExpiredApprovals(pool, workspaceId)
+        await flushPlanAnswers(pool, workspaceId, relayHome, log)
+      },
     },
   })
   await scheduler.start()

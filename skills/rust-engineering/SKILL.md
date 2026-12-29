@@ -44,7 +44,7 @@ The project's own `CLAUDE.md`/`AGENTS.md`, ADRs and memory win over this skill. 
 1. Orient: recent CHANGELOG entries, `git log --oneline -20`, the relevant specs and error docs.
 2. Find every layer the feature threads (parser, name resolution, type checking, MIR, codegen, runtime, standard library, fixtures) before editing.
 3. Red, green, refactor against the real surface (real fixtures or the real lexer, parser and lowerer, never a mocked symbol table or HIR). Confirm the test fails for the expected reason.
-4. Narrow tests each step; the full workspace and end-to-end fixtures once per phase (rules 41-42).
+4. Narrow tests each step; the full workspace and end-to-end fixtures only when those cannot show the change is safe, or when the project or user asks (rules 41-42).
 5. Report cross-layer impact with file:line: compiler, runtime, standard library, ABI table, error registry, changelog, fixtures.
 
 ## Repo profile

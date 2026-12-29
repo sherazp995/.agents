@@ -64,6 +64,7 @@ My loans page for an account holder with no books on their own card.
 - Success: an account holder with an empty card sees the family's loans; other members see no change.
 - Constraint: no schema change; no data beyond what the account holder can already see.
 - Out of scope: renewing books, reminders, caching, page layout.
+- Your yes: "yes, that's it"
 
 ## Steps
 

@@ -15,7 +15,8 @@ import { listEngineSessions } from '../src/sessions/discovery.js'
 import { SESSION_ATTACH_ACTION_ID } from '../src/chat/slack/session-attach.js'
 import { startDirectThread } from '../src/live/direct-thread.js'
 import { ASK_AGAIN_TEXT, CANCELLED_TEXT, FolderQuestions, questionText } from '../src/chat/slack/folder-questions.js'
-import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { operatorWordsDir } from '../src/autonomous/operator-words.js'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { Writable } from 'node:stream'
@@ -889,6 +890,26 @@ describeDb('orchestrator', () => {
         expect(replies(adapter)).toEqual([OWNER_ONLY_REPLY])
         const { rows } = await pool.query('SELECT 1 FROM live_control_messages WHERE session_id = $1', [session.id])
         expect(rows).toHaveLength(0)
+      })
+
+      it("keeps an owner's words for their thread, and neither a member's nor a reminder's", async () => {
+        const { workspaceId, principalId: ownerId } = await createFixtures()
+        const memberId = await memberIn(workspaceId)
+        const home = mkdtempSync(join(tmpdir(), 'words-'))
+        const first = buildEvent({ workspaceId, principalId: memberId })
+        const message = first.ref.message ?? ''
+        const auto = fakeAutonomous('handled')
+        const say = (event: ChatEvent) =>
+          handleChatEvent({ pool, dispatcher: new MockAdapter(), log: silentLogger(), capabilities: { echo }, policy: PERMISSIVE_POLICY, autonomous: auto.routing, operatorWordsHome: home }, event)
+        const reply = (principalId: string, text: string) => buildEvent({ workspaceId, principalId, channel: first.ref.channel, thread: message, text })
+
+        await say(first)
+        await say({ ...reply(ownerId, 'reminder text'), origin: 'reminder' })
+        await say(reply(ownerId, 'yes, go'))
+
+        const dir = operatorWordsDir(home, composeThreadRef(first.ref.channel, message))
+        expect(readdirSync(dir).map((name) => JSON.parse(readFileSync(join(dir, name), 'utf8')).text)).toEqual(['yes, go'])
+        rmSync(home, { recursive: true, force: true })
       })
 
       it("lets the owner act in a member's thread", async () => {

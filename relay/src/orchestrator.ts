@@ -26,6 +26,7 @@
 
 import { readAccountPool, RedisCooldownStore } from './autonomous/accounts.js'
 import { reminderAccess } from './reminders/store.js'
+import { recordOperatorWords } from './autonomous/operator-words.js'
 import { loadNames } from './chat/slack/directory-store.js'
 import { hiddenNote, inChannel, withNameLegend } from './chat/slack/directory-text.js'
 import { createSlackDirectory, slackDirectoryClient } from './chat/slack/directory-sync.js'
@@ -789,6 +790,8 @@ const DIRECT_OFF = 'Direct sessions are off on this Relay: its default login run
 
 export type OrchestratorDeps = {
   readonly pool: Pool
+  /** Relay's home, set when chats it starts may quote operators' words in a plan. */
+  readonly operatorWordsHome?: string
   /** Every outbound send goes through this, per PRE-1: production code always passes an OutboundDispatcher, never a raw ChatAdapter. */
   readonly dispatcher: ChatAdapter
   readonly log: Logger
@@ -917,13 +920,19 @@ export async function handleChatEvent(deps: OrchestratorDeps, event: ChatEvent):
   // someone else's work either, and before any session or run row exists.
   // A guest turn (README, "Failover") has its own session in the thread; the owner's is never touched.
   const existing = await findActiveSession(pool, { workspaceId: event.workspaceId, adapter: event.adapter, threadRef, guestHost: event.guestHost ?? null })
-  if (!(await principalIsOwner(pool, event.workspaceId, principalId))) {
+  const owner = await principalIsOwner(pool, event.workspaceId, principalId)
+  if (!owner) {
     const refusal = await memberRefusal(pool, event.workspaceId, principalId, existing, deps.codexChat)
     if (refusal !== undefined) {
       log.warn({ workspaceId: event.workspaceId, principalId, threadRef }, 'refused a member in a thread they may not use')
       await dispatcher.perform({ kind: 'post', ref: replyRef, text: refusal })
       return
     }
+  }
+  // What an operator writes may answer a plan; the plan checker reads it from here (autonomous/operator-words.ts).
+  if (owner && deps.operatorWordsHome !== undefined && event.origin !== 'reminder') {
+    const message = { threadRef, channel: event.ref.channel, id: event.ref.message ?? event.platformEventId, principalId, text: unwrapForAudit(event.text) }
+    await recordOperatorWords(pool, deps.operatorWordsHome, message).catch((error: unknown) => log.warn({ err: error, threadRef }, "could not keep an operator's words"))
   }
   // The laptop that handles a thread's first message owns it; naming a laptop never moves it.
   if (deps.failoverHost && event.guestHost === undefined) await recordThreadOwner(pool, event.workspaceId, event.adapter, threadRef, deps.failoverHost)
@@ -1752,6 +1761,7 @@ export async function startOrchestrator(
         ...(options.requestApproval ? { requestApproval: options.requestApproval } : {}),
         ...(options.limits ? { limits: options.limits } : {}),
         ...(autonomousRuntime ? { autonomous: autonomousRuntime.routing } : {}),
+        ...(autonomousRuntime && options.autonomousRuntime ? { operatorWordsHome: options.autonomousRuntime.relayHome } : {}),
         ...(courierAccounts ? { courierAccounts } : {}),
         // Every Codex login's sessions folder links to the default login's, so one folder holds every chat.
         codexDelivery: { bin: options.autonomous?.codex_bin ?? 'codex', sessionsRoot: join(homedir(), '.codex', 'sessions') },

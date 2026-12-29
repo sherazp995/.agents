@@ -1,6 +1,6 @@
 ---
 name: interview-me
-description: Find out what the user actually wants, and get their decisions, before any plan exists. By default it runs the short form, restating the intent in six lines to get an explicit yes. When the intent is unclear (or the user asks), grill them. Map the decisions as a tree and ask every one that is ready, in rounds, each with a recommended answer, until none are left. Also asks a written plan's open decisions, each with a recommended answer. Runs before a plan is written (doing-substantial-work step 2, plan mode, work-council, any "plan this" request). Also use when the user says "interview me", "grill me", "are we sure?" or "stress-test my thinking". Skipped for mechanical asks (rename, typo, file move), pure questions, or when the user's message already states all six intent lines.
+description: Find out what the user actually wants, and get their decisions, before any plan exists. By default it runs the short form, restating the intent in six lines to get an explicit yes. When the intent is unclear (or the user asks), grill them. Map the decisions as a tree and ask every one that is ready, in rounds, each with a recommended answer, until none are left. Also asks a written plan's open decisions, each with a recommended answer. Runs before a plan is written (doing-substantial-work step 2, plan mode, work-council, any "plan this" request). Also use when the user says "interview me", "grill me", "are we sure?" or "stress-test my thinking". Skipped for mechanical asks (rename, typo, file move) and pure questions.
 ---
 
 # Interview me
@@ -14,7 +14,7 @@ The interview method is adapted from `grilling`, the skill behind `grill-me`, in
 - **Before a plan is written:** `doing-substantial-work` step 2, plan mode, `work-council`, `llm-council` questions about what to build, and any "plan this" request.
 - **Short form (the default):** read the code first, then go straight to the restate and ask for a yes. The user's corrections refine it.
 - **Full interview** only when the intent is unclear (you could not fill a restate line with a confident guess) or the user asks ("interview me", "grill me").
-- **Skip it** for mechanical work (rename, typo, format, file move), pure information questions, or when the request already answers all six restate lines. When you skip, say so in one line in the plan ("Intent was fully stated, no interview").
+- **Skip it** only when nothing will be planned: mechanical work (rename, typo, format, file move) or pure information questions. A request that already answers all six restate lines still gets the restate when a plan will be written: the plan quotes the user's yes.
 - **Never** in non-interactive runs (CI, `/loop`, scheduled or autonomous runs, subagents). There, write the open questions into the report as blockers instead of guessing.
 
 ## The full interview
@@ -56,7 +56,7 @@ The interview ends when the frontier is empty: every branch visited, nothing sil
 
 ## Plan decisions
 
-A plan's open decisions ("Decisions for you") are asked, never just listed or put in a table. When the plan file is written, ask them in the round format above: every decision that is ready, numbered, each with your recommendation. This applies after a short form or a skipped interview too. Write each answer back into the plan, then ask for approval. In a non-interactive run they stay in the plan as blockers.
+A plan's open decisions ("Decisions for you") are asked, never just listed or put in a table. When the plan file is written, ask them in the round format above: every decision that is ready, numbered, each with your recommendation. This applies after a short form or a skipped interview too. Write each answer back into the plan, quoting the user's words as `- Answer: "..."` under its question, then ask for approval. In a non-interactive run they stay in the plan as blockers.
 
 ## Restate the intent
 
@@ -81,4 +81,4 @@ These are not yes: "whatever you think" (offer two concrete options as a choice)
 
 ## Hand off
 
-After the yes, the confirmed intent is the plan's `## Confirmed intent` section (`writing-plans` sets where it sits). Carry every decision from the interview into the plan. In `doing-substantial-work`, write the plan from it and show it for approval as usual. Do not start building on the interview's yes alone: the plan still needs its own approval.
+After the yes, the confirmed intent is the plan's `## Confirmed intent` section (`writing-plans` sets where it sits), with `- Your yes: "<their words>"` under it; `plan-guard` checks that line before the plan can wait for approval. Carry every decision from the interview into the plan. In `doing-substantial-work`, write the plan from it and show it for approval as usual. Do not start building on the interview's yes alone: the plan still needs its own approval.

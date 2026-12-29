@@ -101,10 +101,12 @@ Long-running commands (cargo test, rspec, jest, etc.) run once per code state; o
 
 **Do:** `mkdir -p tmp/test-cache && cargo test 2>&1 | tee tmp/test-cache/cargo-test-baseline.log`. Later: `grep "test result" tmp/test-cache/cargo-test-baseline.log`.
 
-### 42. Incremental (additive) changes run only their own narrow tests, not the full suite
-For purely additive diffs (new files, new functions, appended entries), run only tests exercising what you added. Don't run `cargo test --workspace`, `rspec`, `jest`, etc. on every loop. Additive changes rarely break existing tests (a new name can still shadow or collide, so the once-per-phase full run below catches those); rerunning everything each cycle wastes 5 to 10 minutes.
+### 42. Prove a change with its related tests; run the whole suite only when they cannot
+Run the tests that exercise the change and what it can break (its own specs and its callers', plus lint or type check on what changed). Run the whole suite only when you are not sure the related tests cover the change and its drawbacks, or when the project's instructions or the user ask for it. The same holds for a plan's check commands, and for a done check or review that reruns them.
 
-Full integration runs happen once per phase in a dedicated task, not in every intermediate loop.
+A pass holds for the same code (rule 41): a patch tested in a throwaway copy is not tested again after it is applied unchanged.
+
+**Why:** the whole suite costs minutes and memory, and the user waits for them.
 
 ### 43. Run git from inside the repo, never with `git -C <path>`
 `cd` into the repo once, then run git there. (The `git-guard` hook enforces this in Claude Code and Codex: it denies `git -C` with the same command rewritten as `cd <dir> && git ...`, so the agent reruns it without asking the user.)

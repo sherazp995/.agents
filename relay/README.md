@@ -1106,3 +1106,13 @@ node dist/src/cli.js smoke        # readiness; --run-agent spends real money
 `docs/HANDOVER.md` is the orientation document for anyone picking this up:
 current state, what is done, what is next, and a list of things that are true
 and non-obvious that each cost real time to discover.
+
+## Plan answers from Slack
+
+In a Claude chat Relay starts for a thread, a plan may quote what a Relay operator (owner) wrote there: the
+quote names them, `plan-guard` checks it, and Relay writes it to the audit log (kind `plan_answer`) on its
+next tick. Relay keeps operators' messages for seven days under `<relay home>/run/operator-words/`. Members'
+replies and reminders do not count. Direct starts, read-only turns, open terminal chats and Codex chats are
+not covered. The log shows what those files held: a chat on the laptop runs as the same user and could write
+them, so it is a record of answers, not proof against a chat that sets out to forge one.
+Audit entries cannot be edited, so whatever an answer quotes stays there.

@@ -18,6 +18,7 @@
 - Option B: <what it means for the user>
 - **We recommend A**, because <reason>.
 - If you approve without choosing: <what the build does>.
+- Answer: <their reply in quotes, once asked>
 
 Settled in the plan:
 
@@ -66,6 +67,7 @@ Settled in the plan:
 - Success:
 - Constraint:
 - Out of scope:
+- Your yes: <their reply in quotes, confirming the six lines>
 
 ## Steps
 

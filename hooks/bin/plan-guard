@@ -11,12 +11,19 @@ a Markdown file in a plan folder: ~/.agents/tmp/plans/, or a client's own plans/
     sections in order, and reports what is missing (answer: {"decision": "deny", "reason": ...});
   * once the plan says it is ready to show (Status: Waiting for ...), also checks that the planning
     steps left their marks: the follow-up list, the Log with the other model's plan review, the archify diagram when archify is
-    installed, and rethink's sections when it ran.
+    installed, and rethink's sections when it ran;
+  * before "Status: Waiting for approval", requires the user's own words: their yes to the intent and
+    an answer to every decision, quoted in the plan and found in what they typed or picked in this
+    chat. A Claude chat Relay started for a Slack thread is also told where that thread's operator messages are (RELAY_OPERATOR_WORDS,
+    relay/src/autonomous/operator-words.ts): a quote may come from one, names that operator, and is queued
+    for Relay's audit log. Any other chat that records no words of theirs is checked for the lines only.
 A shell command can edit a plan without naming it (a script), so after a shell tool each plan file in
 ~/.agents/tmp/plans/ changed in the last RECENT seconds is checked, once per saved version, when this
 session wrote it before or the command names it: another session's plan is that session's business.
 Judgment (plain wording, what the charts show, step quality) stays with the skill.
 """
+from functools import cache
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -25,6 +32,9 @@ import sys
 import time
 
 HUB = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(HUB / 'skills' / 'model-budget' / 'scripts'))
+import grants  # noqa: E402  reads what the user typed from a chat's record
+
 SKILL = HUB / 'skills' / 'writing-plans' / 'SKILL.md'
 ARCHIFY = Path(os.environ.get('PLAN_GUARD_ARCHIFY', '~/.agents/skills/archify')).expanduser()
 SEEN = HUB / 'chats' / 'plan-guard-sessions'  # machine-local, git-ignored
@@ -38,7 +48,9 @@ REQUIRED = ['In short', 'Decisions for you', 'How it works today', 'How it will 
             'Confirmed intent', 'Steps', 'Tests', 'Checks', 'Risks and not doing']
 
 CHECKLIST = """Planning steps for this plan (doing-substantial-work step 2, writing-plans, rethink):
-1. interview-me short form, unless the request states all six intent lines.
+1. interview-me short form for every plan: restate the six intent lines, get the user's yes, and quote \
+their reply under ## Confirmed intent as - Your yes: "<their words>". Ask every decision and quote each \
+reply under its ### heading as - Answer: "<their words>".
 2. Scope test: a step only for what the ticket asks for or needs to work; pre-existing and \
 out-of-scope items go to "Follow-up ticket suggestions:"; straightforward choices go under \
 "Settled in the plan:", real product questions stay in Decisions.
@@ -85,8 +97,9 @@ def section(lines, heading, level='## '):
     return body if inside else None
 
 
-def problems_in(text):
-    """What the plan lacks against the writing-plans shape; [] when it has it all."""
+def problems_in(text, words, from_slack):
+    """What the plan lacks against the writing-plans shape; [] when it has it all. words() is what the
+    user typed or picked in this chat (see users_words); quotes taken from Slack are added to from_slack."""
     lines = text.splitlines()
     problems = []
     if not lines or not lines[0].startswith('# '):
@@ -103,7 +116,164 @@ def problems_in(text):
         problems.append('sections out of order: ' + ' > '.join(present) + '; the order is ' + ' > '.join(expected))
     if ready_to_show(lines):
         problems.extend(step_problems(lines, headings))
+    if any(re.match(r'^-?\s*Status:\s*Waiting for approval', line, re.I) for line in lines[:15]):
+        problems.extend(reply_problems(lines, words, from_slack))
     return problems
+
+
+def unfenced(lines):
+    """The lines outside code blocks: a field shown as an example is not filled in."""
+    outside, fenced = [], False
+    for line in lines:
+        if line.lstrip().startswith('```'):
+            fenced = not fenced
+        elif not fenced:
+            outside.append(line)
+    return outside
+
+
+def quote_in(lines, field):
+    """(the words quoted on the "- <field>:" line, what follows them), or None."""
+    for line in lines or []:
+        found = re.match(rf'\s*-\s*{field}:\s*["“](.*\w.*)["”](.*)', line)
+        if found:
+            return found.groups()
+    return None
+
+
+def reply_problems(lines, words, from_slack):
+    """What a plan waiting for approval lacks of the user's own replies."""
+    lines = unfenced(lines)
+    problems, quotes = [], []
+    yes = quote_in(section(lines, 'Confirmed intent'), 'Your yes')
+    if yes:
+        quotes.append(yes)
+    else:
+        problems.append('no - Your yes: "<their words>" line under ## Confirmed intent: restate the six '
+                        'intent lines, ask, and quote the reply')
+    decisions = section(lines, 'Decisions for you') or []
+    starts = [at for at, line in enumerate(decisions) if line.startswith('### ')]
+    if not starts and not next((line for line in decisions if line.strip()), '').startswith('None'):
+        problems.append('## Decisions for you has no "### " question and does not start with "None"')
+    for start, end in zip(starts, starts[1:] + [len(decisions)]):
+        answer = quote_in(decisions[start:end], 'Answer')
+        if answer:
+            quotes.append(answer)
+        else:
+            problems.append(f'decision "{decisions[start][4:].strip()}" has no - Answer: "<their words>" '
+                            'line: ask it and quote the reply')
+    if quotes:
+        problems.extend(unheard(quotes, words(), slack_words(), from_slack))
+    return problems
+
+
+def unheard(quotes, heard, slack, from_slack):
+    """The quotes nobody who may answer can be shown to have said. heard is None when the chat records no
+    words of the user's, slack is None when Relay did not start the chat: with neither there is nothing
+    to check against."""
+    if heard is None and slack is None:
+        return []
+    problems = []
+    for quote, after in quotes:
+        if was_said(quote, heard or []):
+            continue
+        # The words must also sit unbroken in the message as sent, which is what Relay matches.
+        said = [message for message in (slack[1] if slack else [])
+                if was_said(quote, [own_words(message['text'])]) and plain(quote) in plain(message['text'])]
+        if not said:
+            where = ' or an operator said in its Slack thread' if slack else ''
+            problems.append(f'"{quote}" is not in anything the user typed or picked in this chat{where}: quote '
+                            'the reply as written, from the start of a line or sentence')
+            continue
+        named = [message for message in said if f'({message["name"]}, slack'.casefold() in after.casefold()]
+        if named:
+            from_slack.append((slack[0], named[-1]['id'], quote))
+        else:
+            problems.append(f'"{quote}" was said in Slack: write ({said[-1]["name"]}, Slack) after the quote')
+    return problems
+
+
+def slack_words():
+    """(folder, messages) of the operators in this chat's Slack thread; None when Relay did not start it."""
+    folder = os.environ.get('RELAY_OPERATOR_WORDS')
+    if not folder:
+        return None
+    messages = []
+    for path in sorted(Path(folder).glob('*.json')):
+        try:
+            message = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if isinstance(message, dict) and all(isinstance(message.get(key), str) for key in ('id', 'name', 'text')):
+            messages.append(message)
+    return Path(folder), messages
+
+
+def queue_for_audit(plan, from_slack):
+    """Hands each accepted Slack answer to Relay, which writes it to its audit log on its next tick."""
+    for folder, message, quote in from_slack:
+        entry = json.dumps({'thread': folder.name, 'id': message, 'words': quote, 'plan': plan}, sort_keys=True)
+        queue = folder.parent / 'accepted'
+        queue.mkdir(mode=0o700, exist_ok=True)
+        target = queue / (hashlib.sha256(entry.encode()).hexdigest()[:24] + '.json')
+        partial = target.with_suffix('.tmp')  # Relay reads only finished files
+        partial.write_text(entry)
+        partial.replace(target)
+
+
+def picked_answers(path):
+    """What the user picked or wrote in Claude's question box. An answer the agent put into its own
+    call is not the user's."""
+    asked = set()
+    for record in grants.records(path):
+        if record.get('isSidechain'):
+            continue
+        content = (record.get('message') or {}).get('content')
+        for block in content if isinstance(content, list) else []:
+            if not isinstance(block, dict):
+                continue
+            if block.get('type') == 'tool_use' and block.get('name') == 'AskUserQuestion':
+                if 'answers' not in (block.get('input') or {}):
+                    asked.add(block.get('id'))
+            elif block.get('type') == 'tool_result' and block.get('tool_use_id') in asked:
+                result = record.get('toolUseResult')
+                if isinstance(result, dict):  # a declined question leaves only a message
+                    yield from map(str, (result.get('answers') or {}).values())
+                    yield from (str(note.get('notes') or '') for note in (result.get('annotations') or {}).values())
+
+
+def own_words(message):
+    """A typed message without what was pasted into it: tagged blocks, code and ">" lines."""
+    text = grants.FENCED.sub(' ', grants.PASTED.sub(' ', message))
+    return '\n'.join(line for line in text.split('\n') if not line.lstrip().startswith('>'))
+
+
+def users_words(event):
+    """What the user typed or picked in this chat; None when its record holds no words of theirs at
+    all (Slack, a headless run, a record that cannot be read), so there is nothing to check against."""
+    codex = event.get('agent') == 'codex'
+    path = event.get('transcript_path')
+    if codex:
+        path = grants.codex_chat_record(event.get('session_id'), path)
+    if not path or not Path(path).is_file():
+        return None
+    typed = list(grants.codex_messages(path) if codex else grants.claude_messages(path))
+    picked = [] if codex else list(picked_answers(path))
+    if not typed and not picked:
+        return None
+    return [own_words(message) for message in typed] + picked
+
+
+def plain(text):
+    """Text compared without case, curly quotes or spacing; line breaks stay."""
+    text = text.casefold().translate(str.maketrans('’‘“”', '\'\'""'))
+    return '\n'.join(' '.join(line.split()) for line in text.split('\n'))
+
+
+def was_said(quote, words):
+    """Whether the quote starts a line or sentence of something the user wrote or picked."""
+    pattern = r'(?:^|[.!?;] |\n)(?:[-*] )?' + re.escape(plain(quote)) + r'(?!\w)'
+    return any(re.search(pattern, plain(message)) for message in words)
 
 
 def ready_to_show(lines):
@@ -203,7 +373,17 @@ def verdict(event):
         context.append(f'{", ".join(new_plans)}: {CHECKLIST}')
     if context:
         result['context'] = '\n\n'.join(context)
-    problems = [f'{label}: {problem}' for label, text in plans.items() for problem in problems_in(text)]
+    words = cache(lambda: users_words(event))  # read once, and only for a plan waiting for approval
+    problems = []
+    for label, text in plans.items():
+        from_slack = []
+        found = problems_in(text, words, from_slack)
+        if not found:  # only a plan that passes has its answers recorded
+            try:
+                queue_for_audit(str(Path(event.get('cwd') or os.getcwd(), label).expanduser().resolve()), from_slack)
+            except OSError as error:
+                found = [f'a Slack answer could not be queued for the audit log ({error}): tell the user']
+        problems.extend(f'{label}: {problem}' for problem in found)
     if problems:
         result.update(decision='deny', reason='Plan format (writing-plans skill): ' + '; '.join(problems)
                       + '. Fix the plan before you show it or build from it.')

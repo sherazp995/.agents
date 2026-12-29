@@ -149,7 +149,7 @@ agent stops or is blocked unexpectedly, one of these is usually why.
 | `model-notice` | at chat start | names a model family the policy does not place yet, so the user is asked where it goes |
 | `no-remote-writes` | before a tool call | in an autonomous run only, blocks remote writes (`git push`, `gh` writes and the like); other sessions pass untouched |
 | `spec-guard` | after a test edit | delivers the `writing-specs` skill once and reports breaks a script can find |
-| `plan-guard` | after a plan file edit, or a shell command that changed one | delivers `writing-plans` once per session and the planning steps per plan file; lists missing sections, and for a plan waiting for the user, missing steps (follow-ups, Log, archify diagram, rethink sections) |
+| `plan-guard` | after a plan file edit, or a shell command that changed one | delivers `writing-plans` once per session and the planning steps per plan file; lists missing sections, and for a plan waiting for the user, missing steps (follow-ups, Log, archify diagram, rethink sections); for a plan waiting for approval, the user's quoted yes and answers, checked against what they typed or picked |
 | `related-tests` | at stop | reminds the agent once to run the tests for files changed this turn; runs nothing itself |
 | `done-check` | at stop, when a task says it is done | has a fresh checker (the agent itself when only prose changed) check once for completion, correctness, rules 59 and 60, and saved memories, ending with `DONE-CHECK: PASS` or `OPEN`; before a PASS it runs the `storage-cleanup` skill's end-of-task mode and puts its one line above the last line, and OPEN skips it |
 | `workstream-context`, `workstream-check` | start and stop | show and update shared workstreams |
